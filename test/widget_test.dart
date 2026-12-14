@@ -1,0 +1,13 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:imaxxtv/main.dart';
+
+void main() {
+  testWidgets('App boots into IMAXX TV home', (tester) async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    await tester.pumpWidget(const ImaxxApp());
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('IMAXX'), findsOneWidget);
+    expect(find.text('BITES'), findsOneWidget);
+  });
+}
