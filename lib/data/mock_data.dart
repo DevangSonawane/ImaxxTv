@@ -1,5 +1,10 @@
-// Placeholder catalogue. Will be replaced by the real API layer later.
+// Catalogue. IMAXX TV titles come from catalog.dart (real data pulled from the
+// IMAXX TV YouTube channel): long-form on IMAXX TV, Shorts on IMAXX MINI.
 import 'package:flutter/material.dart';
+
+import 'catalog.dart';
+
+export 'catalog.dart';
 
 enum MediaType { movie, show, bite }
 
@@ -21,6 +26,17 @@ class Media {
     this.seasons = 1,
     this.episodes = 8,
     this.rank,
+    this.landscapeArt,
+    this.portraitArt,
+    this.clip,
+    this.trailer,
+    this.youtubeId,
+    this.synopsis,
+    this.starring,
+    this.director,
+    this.views,
+    this.clipStart = Duration.zero,
+    this.posterHasTitle = false,
   });
 
   final String id;
@@ -40,13 +56,42 @@ class Media {
   final int episodes;
   final int? rank;
 
+  /// Bundled 16:9 key art (asset path), e.g. a YouTube trailer thumbnail.
+  final String? landscapeArt;
+
+  /// Bundled 9:16 key art (asset path), e.g. a YouTube Short cover.
+  final String? portraitArt;
+
+  /// Bundled vertical clip (asset path) played in the Clips feed.
+  final String? clip;
+
+  /// Bundled trailer (asset path) played from the details screen.
+  final String? trailer;
+
+  /// Source video on youtube.com, for reference / deep links.
+  final String? youtubeId;
+
+  final String? synopsis;
+  final List<String>? starring;
+  final String? director;
+  final int? views;
+
+  /// Where the clip starts (and loops back to) in the feed, to skip intro cards.
+  final Duration clipStart;
+
+  /// The portrait key art is an official poster with the title already on it,
+  /// so no title text is drawn over it.
+  final bool posterHasTitle;
+
   bool get isShow => type == MediaType.show;
+  bool get hasArt => landscapeArt != null || portraitArt != null;
 
   String get description =>
+      synopsis ??
       'Placeholder synopsis for $title. A gripping story of ambition, loyalty and '
-      'secrets that unfold across one unforgettable season. Real copy will come from the API.';
+          'secrets that unfold across one unforgettable season. Real copy will come from the API.';
 
-  List<String> get cast => const ['Actor ABC', 'Actor XYZ', 'Actor 123', 'Actor PQR'];
+  List<String> get cast => starring ?? const ['Actor ABC', 'Actor XYZ', 'Actor 123', 'Actor PQR'];
 
   Palette get palette => Palette.of(seed);
 }
@@ -71,94 +116,30 @@ class Palette {
   static Palette of(int seed) => _all[seed % _all.length];
 }
 
-const _tvTitles = [
-  ('Project XYZ', MediaType.show, ['Thriller', 'Spy', 'Gritty']),
-  ('The ABC Files', MediaType.show, ['Crime', 'Mystery']),
-  ('Code 123', MediaType.movie, ['Action', 'Heist']),
-  ('Neon Monsoon', MediaType.movie, ['Romance', 'Drama']),
-  ('Kingdom of Dust', MediaType.show, ['Epic', 'Historical']),
-  ('Silent Frequency', MediaType.movie, ['Sci-Fi', 'Mind-Bending']),
-  ('The Last Monarch', MediaType.show, ['Drama', 'Royal']),
-  ('Iron Lotus', MediaType.movie, ['Martial Arts', 'Action']),
-  ('Paper Tigers', MediaType.show, ['Comedy', 'Workplace']),
-  ('Zero Hour', MediaType.movie, ['Thriller', 'Survival']),
-  ('Black Gold', MediaType.show, ['Crime', 'Power']),
-  ('Station 9', MediaType.show, ['Sci-Fi', 'Space']),
-  ('Ashes & Embers', MediaType.movie, ['Drama', 'Family']),
-  ('The Quiet Room', MediaType.movie, ['Horror', 'Psychological']),
-  ('Rogue Signal', MediaType.show, ['Cyber', 'Thriller']),
-  ('Monsoon Diaries', MediaType.show, ['Romance', 'Feel-Good']),
-  ('Goldrush Lane', MediaType.movie, ['Western', 'Adventure']),
-  ('Shadow Line', MediaType.show, ['Crime', 'Police']),
-  ('Wildcard', MediaType.movie, ['Sports', 'Underdog']),
-  ('Night Shift 24', MediaType.show, ['Medical', 'Drama']),
-  ('Beyond Horizon', MediaType.movie, ['Adventure', 'Epic World']),
-  ('Dust Runner', MediaType.movie, ['Action', 'Dystopian']),
-  ('Glass Hearts', MediaType.show, ['Romance', 'Youth']),
-  ('Alpha Unit', MediaType.show, ['Military', 'Action']),
-  ('Ember Falls', MediaType.movie, ['Mystery', 'Small Town']),
-  ('Studio 456', MediaType.show, ['Comedy', 'Satire']),
-];
-
-const _biteTitles = [
-  ('Her Secret CEO', ['Romance', 'Hidden Identity']),
-  ('Revenge of the Bride', ['Revenge', 'Drama']),
-  ('Love After Midnight', ['Romance', 'Opposites']),
-  ('The Fake Fiancé', ['Romance', 'Comedy']),
-  ('Billionaire Next Door', ['Billionaire', 'Romance']),
-  ('Twisted Vows', ['Betrayal', 'Thriller']),
-  ('My Bodyguard Husband', ['Hidden Identity', 'Action']),
-  ('Reborn to Rule', ['Revenge', 'Fantasy']),
-  ('Contract Hearts', ['Romance', 'Opposites']),
-  ('The Lost Heiress', ['Hidden Identity', 'Family']),
-  ('Inspector XYZ Returns', ['Thriller', 'Mystery']),
-  ('Second Chance 123', ['Betrayal', 'Drama']),
-];
-
-final List<Media> tvCatalog = [
-  for (var i = 0; i < _tvTitles.length; i++)
-    Media(
-      id: 'tv$i',
-      title: _tvTitles[i].$1,
-      type: _tvTitles[i].$2,
-      genres: _tvTitles[i].$3,
-      seed: i * 7 + 3,
-      year: 2022 + i % 5,
-      rating: ['U/A 13+', 'A', 'U/A 16+', 'U/A 7+'][i % 4],
-      duration: _tvTitles[i].$2 == MediaType.show ? (i % 3 == 0 ? '1 Season' : '${1 + i % 3} Seasons') : '${1 + i % 2}h ${10 + i * 3 % 50}m',
-      language: ['Hindi', 'English', 'Tamil', 'Telugu', 'Marathi'][i % 5],
-      original: i % 3 == 0,
-      progress: i % 4 == 1 ? 0.2 + (i % 7) / 10 : 0,
-      badge: i % 6 == 2 ? 'New Episode' : (i % 5 == 4 ? 'Recently Added' : null),
-      seasons: 1 + i % 3,
-      episodes: 6 + i % 5,
-    ),
-];
-
-final List<Media> bitesCatalog = [
-  for (var i = 0; i < _biteTitles.length; i++)
-    Media(
-      id: 'b$i',
-      title: _biteTitles[i].$1,
-      type: MediaType.bite,
-      genres: _biteTitles[i].$2,
-      seed: i * 5 + 1,
-      duration: '${40 + i * 7} Episodes',
-      episodes: 40 + i * 7,
-      badge: i % 4 == 0 ? 'New Release' : null,
-      rank: i + 1,
-    ),
-];
-
 List<Media> tvSlice(int start, int count, {MediaType? only}) {
   final src = only == null ? tvCatalog : tvCatalog.where((m) => m.type == only).toList();
   return [for (var i = 0; i < count; i++) src[(start + i) % src.length]];
 }
 
 const tvCategories = [
-  'Home', 'My List', 'Available for Download', 'Hindi', 'English', 'Tamil', 'Telugu',
-  'Action', 'Anime', 'Award-Winning', 'Comedies', 'Documentaries', 'Dramas',
-  'Fantasy', 'Horror', 'Kids & Family', 'Romance', 'Sci-Fi', 'Sports', 'Thrillers',
+  'Home',
+  'My List',
+  'Available for Download',
+  'Hindi',
+  'English',
+  'Tamil',
+  'Telugu',
+  'Action',
+  'Anime',
+  'Award-Winning',
+  'Comedies',
+  'Documentaries',
+  'Dramas',
+  'Fantasy',
+  'Horror',
+  'Kids & Family',
+  'Romance',
+  'Sci-Fi',
+  'Sports',
+  'Thrillers',
 ];
-
-const biteMoods = ['All', 'Hidden Identity', 'Revenge', 'Romance', 'Betrayal', 'Billionaire', 'Opposites'];

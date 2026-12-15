@@ -17,41 +17,62 @@ class WorldSwitcher extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(Gap.page, Gap.s, Gap.page, Gap.s),
-      child: Row(children: [
-        Expanded(
-          child: _WorldPill(
-            active: world == World.tv,
-            gradient: AppColors.goldGradient,
-            onTap: () => onChanged(World.tv),
-            child: (fg) => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(Icons.play_circle_fill_rounded, color: fg, size: 22),
-              const SizedBox(width: 6),
-              Text('IMAXX',
-                  style: GoogleFonts.inter(
-                      fontSize: 19, fontWeight: FontWeight.w900, color: fg, letterSpacing: 0.6)),
-              const SizedBox(width: 3),
-              Text('TV',
-                  style: GoogleFonts.inter(
-                      fontSize: 19, fontWeight: FontWeight.w400, color: fg, letterSpacing: 0.6)),
-            ]),
+      child: Row(
+        children: [
+          Expanded(
+            child: _WorldPill(
+              active: world == World.tv,
+              gradient: AppColors.goldGradient,
+              onTap: () => onChanged(World.tv),
+              child: (fg) => Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.play_circle_fill_rounded, color: fg, size: 22),
+                  const SizedBox(width: 6),
+                  Text(
+                    'IMAXX',
+                    style: GoogleFonts.inter(fontSize: 19, fontWeight: FontWeight.w900, color: fg, letterSpacing: 0.6),
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    'TV',
+                    style: GoogleFonts.inter(fontSize: 19, fontWeight: FontWeight.w400, color: fg, letterSpacing: 0.6),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
-        const SizedBox(width: Gap.m),
-        Expanded(
-          child: _WorldPill(
-            active: world == World.bites,
-            gradient: AppColors.emberGradient,
-            onTap: () => onChanged(World.bites),
-            child: (fg) => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(Icons.local_fire_department_rounded, color: fg, size: 22),
-              const SizedBox(width: 4),
-              Text('BITES',
-                  style: GoogleFonts.archivoBlack(
-                      fontSize: 20, color: fg, letterSpacing: 1.2, fontStyle: FontStyle.italic)),
-            ]),
+          const SizedBox(width: Gap.m),
+          Expanded(
+            child: _WorldPill(
+              active: world == World.bites,
+              gradient: AppColors.emberGradient,
+              onTap: () => onChanged(World.bites),
+              child: (fg) => Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.local_fire_department_rounded, color: fg, size: 22),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'IMAXX MINI',
+                        style: GoogleFonts.archivoBlack(
+                          fontSize: 16,
+                          color: fg,
+                          letterSpacing: 1.2,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 }
@@ -76,7 +97,13 @@ class _WorldPill extends StatelessWidget {
           gradient: gradient,
           borderRadius: BorderRadius.circular(r),
           boxShadow: active
-              ? [BoxShadow(color: gradient.colors[1].withValues(alpha: 0.35), blurRadius: 18, offset: const Offset(0, 4))]
+              ? [
+                  BoxShadow(
+                    color: gradient.colors[1].withValues(alpha: 0.35),
+                    blurRadius: 18,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
               : null,
         ),
         child: AnimatedContainer(

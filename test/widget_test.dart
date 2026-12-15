@@ -7,7 +7,8 @@ void main() {
     GoogleFonts.config.allowRuntimeFetching = false;
     await tester.pumpWidget(const ImaxxApp());
     await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 3)); // past the splash
     expect(find.text('IMAXX'), findsOneWidget);
-    expect(find.text('BITES'), findsOneWidget);
+    expect(find.text('IMAXX MINI'), findsOneWidget);
   });
 }

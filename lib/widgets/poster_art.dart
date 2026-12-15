@@ -45,48 +45,92 @@ class PosterArt extends StatelessWidget {
   }
 
   /// Shrinks the font until the longest word fits on one line (no mid-word breaks).
-  double fitSize(String text, double size, double maxWidth) {
+  double fitSize(String text, double size, double maxWidth) => fitTitle(media, text, size, maxWidth);
+
+  /// Largest size <= [size] at which every word fits on a line (no mid-word breaks)
+  /// and the whole title fits in [maxLines].
+  static double fitTitle(Media m, String text, double size, double maxWidth, {int maxLines = 3}) {
     final longest = text.split(' ').reduce((a, b) => a.length >= b.length ? a : b);
     var s = size;
     while (s > 8) {
-      final tp = TextPainter(
-        text: TextSpan(text: longest, style: titleStyle(media, s)),
+      final word = TextPainter(
+        text: TextSpan(text: longest, style: titleStyle(m, s)),
         textDirection: TextDirection.ltr,
         maxLines: 1,
       )..layout();
-      if (tp.width <= maxWidth * 0.86) break;
+      final all = TextPainter(
+        text: TextSpan(text: text, style: titleStyle(m, s)),
+        textDirection: TextDirection.ltr,
+        maxLines: maxLines,
+      )..layout(maxWidth: maxWidth);
+      if (word.width <= maxWidth * 0.86 && !all.didExceedMaxLines) break;
       s -= 1;
     }
     return s;
   }
 
+  /// Real key art when the title has it: the matching orientation first, else a cover crop of the other.
+  String? get _art => landscape ? (media.landscapeArt ?? media.portraitArt) : (media.portraitArt ?? media.landscapeArt);
+
   @override
   Widget build(BuildContext context) {
+    final art = _art;
+    // Official posters already carry the title (and branding): draw neither over them.
+    final baked = art != null && art == media.portraitArt && media.posterHasTitle;
+    final drawTitle = showTitle && !baked;
+    final painted = CustomPaint(painter: _PosterPainter(media.palette, media.seed, landscape));
     return RepaintBoundary(
-      child: Stack(fit: StackFit.expand, children: [
-        CustomPaint(painter: _PosterPainter(media.palette, media.seed, landscape)),
-        if (showBrand && media.original)
-          Positioned(
-            top: 6,
-            left: 6,
-            child: ShaderMask(
-              shaderCallback: (r) => AppColors.goldGradient.createShader(r),
-              child: Text('I', style: GoogleFonts.anton(fontSize: titleSize * 1.3, color: Colors.white)),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (art == null)
+            painted
+          else ...[
+            Image.asset(art, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => painted),
+            if (drawTitle)
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, Colors.black87],
+                    stops: [0.5, 1],
+                  ),
+                ),
+              ),
+          ],
+          if (showBrand && media.original && !baked)
+            Positioned(
+              top: 6,
+              left: 6,
+              child: ShaderMask(
+                shaderCallback: (r) => AppColors.goldGradient.createShader(r),
+                child: Text(
+                  'I',
+                  style: GoogleFonts.anton(fontSize: titleSize * 1.3, color: Colors.white),
+                ),
+              ),
             ),
-          ),
-        if (showTitle)
-          Positioned(
-            left: 8,
-            right: 8,
-            bottom: (landscape ? 10 : 14) + bottomInset,
-            child: LayoutBuilder(builder: (context, c) {
-              final text = media.title.toUpperCase();
-              final style = titleStyle(media, fitSize(text, titleSize, c.maxWidth));
-              return Text(text,
-                  textAlign: landscape ? TextAlign.left : TextAlign.center, maxLines: 3, style: style);
-            }),
-          ),
-      ]),
+          if (drawTitle)
+            Positioned(
+              left: 8,
+              right: 8,
+              bottom: (landscape ? 10 : 14) + bottomInset,
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  final text = media.title.toUpperCase();
+                  final style = titleStyle(media, fitSize(text, titleSize, c.maxWidth));
+                  return Text(
+                    text,
+                    textAlign: landscape ? TextAlign.left : TextAlign.center,
+                    maxLines: 3,
+                    style: style,
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -120,11 +164,10 @@ class _PosterPainter extends CustomPainter {
       glowC,
       glowR,
       Paint()
-        ..shader = RadialGradient(colors: [
-          p.glow.withValues(alpha: 0.85),
-          p.glow.withValues(alpha: 0.25),
-          p.glow.withValues(alpha: 0),
-        ], stops: const [0, 0.35, 1]).createShader(Rect.fromCircle(center: glowC, radius: glowR)),
+        ..shader = RadialGradient(
+          colors: [p.glow.withValues(alpha: 0.85), p.glow.withValues(alpha: 0.25), p.glow.withValues(alpha: 0)],
+          stops: const [0, 0.35, 1],
+        ).createShader(Rect.fromCircle(center: glowC, radius: glowR)),
     );
 
     final silhouette = Paint()..color = Colors.black.withValues(alpha: 0.82);

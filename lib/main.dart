@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'screens/root_shell.dart';
+import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
 
 void main() {
@@ -12,8 +13,15 @@ void main() {
   runApp(const ImaxxApp());
 }
 
-class ImaxxApp extends StatelessWidget {
+class ImaxxApp extends StatefulWidget {
   const ImaxxApp({super.key});
+
+  @override
+  State<ImaxxApp> createState() => _ImaxxAppState();
+}
+
+class _ImaxxAppState extends State<ImaxxApp> {
+  bool _splash = true;
 
   @override
   Widget build(BuildContext context) {
@@ -22,9 +30,13 @@ class ImaxxApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.dark,
       scrollBehavior: const PremiumScrollBehavior(),
-      home: const AnnotatedRegion<SystemUiOverlayStyle>(
+      // The app builds under the splash so it is ready the moment the splash fades.
+      home: AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppTheme.overlayStyle,
-        child: RootShell(),
+        child: Stack(children: [
+          const RootShell(),
+          if (_splash) Positioned.fill(child: SplashOverlay(onDone: () => setState(() => _splash = false))),
+        ]),
       ),
     );
   }

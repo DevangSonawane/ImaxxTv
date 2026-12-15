@@ -114,11 +114,14 @@ class CtaButton extends StatelessWidget {
           border: primary ? null : Border.all(color: AppColors.stroke),
         ),
         alignment: Alignment.center,
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, color: fg, size: 24),
-          const SizedBox(width: 6),
-          Text(label, style: AppText.button.copyWith(color: fg)),
-        ]),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: fg, size: 24),
+            const SizedBox(width: 6),
+            Text(label, style: AppText.button.copyWith(color: fg)),
+          ],
+        ),
       ),
     );
   }
@@ -155,13 +158,16 @@ class PillChip extends StatelessWidget {
           border: Border.all(color: selected ? accent : AppColors.strokeStrong, width: 1),
         ),
         alignment: Alignment.center,
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(label, style: AppText.chip.copyWith(color: selected ? accent : AppColors.text)),
-          if (dropdown) ...[
-            const SizedBox(width: 2),
-            Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: selected ? accent : AppColors.text),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label, style: AppText.chip.copyWith(color: selected ? accent : AppColors.text)),
+            if (dropdown) ...[
+              const SizedBox(width: 2),
+              Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: selected ? accent : AppColors.text),
+            ],
           ],
-        ]),
+        ),
       ),
     );
   }
@@ -176,14 +182,16 @@ class SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(Gap.page, Gap.xl, Gap.page, Gap.s + 2),
-      child: Row(children: [
-        Expanded(child: Text(title, style: AppText.railTitle)),
-        if (onMore != null)
-          GestureDetector(
-            onTap: onMore,
-            child: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
-          ),
-      ]),
+      child: Row(
+        children: [
+          Expanded(child: Text(title, style: AppText.railTitle)),
+          if (onMore != null)
+            GestureDetector(
+              onTap: onMore,
+              child: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -207,7 +215,10 @@ class MetaLine extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Container(
-                  width: 3, height: 3, decoration: BoxDecoration(color: s.color, shape: BoxShape.circle)),
+                width: 3,
+                height: 3,
+                decoration: BoxDecoration(color: s.color, shape: BoxShape.circle),
+              ),
             ),
           Text(items[i], style: i == 0 ? s.copyWith(fontWeight: FontWeight.w700) : s),
         ],
@@ -226,7 +237,10 @@ class GoldBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
       decoration: BoxDecoration(gradient: gradient, borderRadius: BorderRadius.circular(3)),
-      child: Text(text, style: AppText.label.copyWith(color: AppColors.onGold, fontWeight: FontWeight.w800)),
+      child: Text(
+        text,
+        style: AppText.label.copyWith(color: AppColors.onGold, fontWeight: FontWeight.w800),
+      ),
     );
   }
 }
@@ -234,19 +248,19 @@ class GoldBadge extends StatelessWidget {
 /// Smooth slide-up + fade route used for detail pages.
 class SmoothRoute<T> extends PageRouteBuilder<T> {
   SmoothRoute(Widget page)
-      : super(
-          transitionDuration: const Duration(milliseconds: 380),
-          reverseTransitionDuration: const Duration(milliseconds: 280),
-          pageBuilder: (_, _, _) => page,
-          transitionsBuilder: (_, a, _, child) {
-            final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
-            return FadeTransition(
-              opacity: c,
-              child: SlideTransition(
-                position: Tween(begin: const Offset(0, 0.06), end: Offset.zero).animate(c),
-                child: child,
-              ),
-            );
-          },
-        );
+    : super(
+        transitionDuration: const Duration(milliseconds: 380),
+        reverseTransitionDuration: const Duration(milliseconds: 280),
+        pageBuilder: (_, _, _) => page,
+        transitionsBuilder: (_, a, _, child) {
+          final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+          return FadeTransition(
+            opacity: c,
+            child: SlideTransition(
+              position: Tween(begin: const Offset(0, 0.06), end: Offset.zero).animate(c),
+              child: child,
+            ),
+          );
+        },
+      );
 }

@@ -61,61 +61,65 @@ class _RootShellState extends State<RootShell> {
       },
       child: Scaffold(
         extendBody: true,
-        body: Stack(children: [
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 380),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            transitionBuilder: (child, a) => FadeTransition(
-              opacity: a,
-              child: ScaleTransition(scale: Tween(begin: 0.98, end: 1.0).animate(a), child: child),
-            ),
-            child: tv
-                ? IndexedStack(
-                    key: const ValueKey('tv'),
-                    index: _tvTab,
-                    children: [
-                      TvHomeScreen(onWorldChanged: _switchWorld),
-                      ClipsScreen(items: tvCatalog, active: tv && _tvTab == 1),
-                      const SearchScreen(),
-                      const MySpaceScreen(),
-                    ],
-                  )
-                : IndexedStack(
-                    key: const ValueKey('bites'),
-                    index: _bitesTab,
-                    children: [
-                      BitesHomeScreen(onWorldChanged: _switchWorld),
-                      ClipsScreen(items: bitesCatalog, active: !tv && _bitesTab == 1, bites: true),
-                      SearchScreen(catalog: bitesCatalog, accent: AppColors.ember),
-                      const MySpaceScreen(gradient: AppColors.emberGradient),
-                    ],
-                  ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 320),
+        body: Stack(
+          children: [
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 380),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
               transitionBuilder: (child, a) => FadeTransition(
                 opacity: a,
-                child: SlideTransition(
-                  position: Tween(begin: const Offset(0, 0.4), end: Offset.zero)
-                      .animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
-                  child: child,
+                child: ScaleTransition(scale: Tween(begin: 0.98, end: 1.0).animate(a), child: child),
+              ),
+              child: tv
+                  ? IndexedStack(
+                      key: const ValueKey('tv'),
+                      index: _tvTab,
+                      children: [
+                        TvHomeScreen(onWorldChanged: _switchWorld),
+                        ClipsScreen(items: tvClips, active: tv && _tvTab == 1),
+                        const SearchScreen(),
+                        const MySpaceScreen(),
+                      ],
+                    )
+                  : IndexedStack(
+                      key: const ValueKey('bites'),
+                      index: _bitesTab,
+                      children: [
+                        BitesHomeScreen(onWorldChanged: _switchWorld),
+                        ClipsScreen(items: bitesCatalog, active: !tv && _bitesTab == 1, bites: true),
+                        SearchScreen(catalog: bitesCatalog, accent: AppColors.ember),
+                        const MySpaceScreen(gradient: AppColors.emberGradient),
+                      ],
+                    ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 320),
+                transitionBuilder: (child, a) => FadeTransition(
+                  opacity: a,
+                  child: SlideTransition(
+                    position: Tween(
+                      begin: const Offset(0, 0.4),
+                      end: Offset.zero,
+                    ).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+                    child: child,
+                  ),
+                ),
+                child: FloatingNav(
+                  key: ValueKey(_world),
+                  items: tv ? _tvNav : _bitesNav,
+                  index: tab,
+                  accent: tv ? AppColors.gold : AppColors.ember,
+                  onTap: (i) => setState(() => tv ? _tvTab = i : _bitesTab = i),
                 ),
               ),
-              child: FloatingNav(
-                key: ValueKey(_world),
-                items: tv ? _tvNav : _bitesNav,
-                index: tab,
-                accent: tv ? AppColors.gold : AppColors.ember,
-                onTap: (i) => setState(() => tv ? _tvTab = i : _bitesTab = i),
-              ),
             ),
-          ),
-        ]),
+          ],
+        ),
       ),
     );
   }

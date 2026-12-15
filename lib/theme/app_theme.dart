@@ -32,7 +32,7 @@ class AppColors {
     stops: [0.0, 0.45, 1.0],
   );
 
-  /// Accent for the second "Bites" world (micro-dramas) — warmer gold → ember.
+  /// Accent for the second "IMAXX MINI" world (vertical Shorts) — warmer gold → ember.
   static const emberGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
@@ -54,14 +54,8 @@ class Gap {
 class AppText {
   AppText._();
 
-  static TextStyle _inter(double size, FontWeight w,
-          {Color color = AppColors.text, double? height, double ls = 0}) =>
-      GoogleFonts.inter(
-          fontSize: size,
-          fontWeight: w,
-          color: color,
-          height: height,
-          letterSpacing: ls);
+  static TextStyle _inter(double size, FontWeight w, {Color color = AppColors.text, double? height, double ls = 0}) =>
+      GoogleFonts.inter(fontSize: size, fontWeight: w, color: color, height: height, letterSpacing: ls);
 
   static TextStyle get display => _inter(28, FontWeight.w800, height: 1.1, ls: -0.5);
   static TextStyle get h1 => _inter(22, FontWeight.w800, ls: -0.3);
@@ -73,8 +67,7 @@ class AppText {
   static TextStyle get chip => _inter(13.5, FontWeight.w600);
   static TextStyle get caption => _inter(12, FontWeight.w500, color: AppColors.textMuted);
   static TextStyle get label => _inter(10.5, FontWeight.w600, ls: 0.2);
-  static TextStyle get brand =>
-      GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 1.2);
+  static TextStyle get brand => GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 1.2);
 }
 
 class AppTheme {
@@ -101,10 +94,12 @@ class AppTheme {
         bodyColor: AppColors.text,
         displayColor: AppColors.text,
       ),
-      pageTransitionsTheme: const PageTransitionsTheme(builders: {
-        TargetPlatform.android: CupertinoPageTransitionsBuilder(),
-        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-      }),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        },
+      ),
       textSelectionTheme: const TextSelectionThemeData(cursorColor: AppColors.gold),
     );
   }

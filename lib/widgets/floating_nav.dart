@@ -36,38 +36,44 @@ class FloatingNav extends StatelessWidget {
         color: const Color(0xCC1A1A1E),
         child: SizedBox(
           height: Gap.navHeight,
-          child: LayoutBuilder(builder: (context, c) {
-            final w = c.maxWidth / items.length;
-            return Stack(children: [
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 320),
-                curve: Curves.easeOutBack,
-                left: w * index + 6,
-                top: 6,
-                bottom: 6,
-                width: w - 12,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(26),
-                  ),
-                ),
-              ),
-              Row(children: [
-                for (var i = 0; i < items.length; i++)
-                  Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        onTap(i);
-                      },
-                      child: _NavButton(item: items[i], selected: i == index, accent: accent),
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final w = c.maxWidth / items.length;
+              return Stack(
+                children: [
+                  AnimatedPositioned(
+                    duration: const Duration(milliseconds: 320),
+                    curve: Curves.easeOutBack,
+                    left: w * index + 6,
+                    top: 6,
+                    bottom: 6,
+                    width: w - 12,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(26),
+                      ),
                     ),
                   ),
-              ]),
-            ]);
-          }),
+                  Row(
+                    children: [
+                      for (var i = 0; i < items.length; i++)
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              onTap(i);
+                            },
+                            child: _NavButton(item: items[i], selected: i == index, accent: accent),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -83,18 +89,21 @@ class _NavButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = selected ? accent : AppColors.textMuted;
-    return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-      AnimatedScale(
-        scale: selected ? 1.08 : 1,
-        duration: const Duration(milliseconds: 220),
-        child: Icon(selected ? item.activeIcon : item.icon, color: color, size: 24),
-      ),
-      const SizedBox(height: 3),
-      AnimatedDefaultTextStyle(
-        duration: const Duration(milliseconds: 220),
-        style: AppText.label.copyWith(color: color),
-        child: Text(item.label),
-      ),
-    ]);
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        AnimatedScale(
+          scale: selected ? 1.08 : 1,
+          duration: const Duration(milliseconds: 220),
+          child: Icon(selected ? item.activeIcon : item.icon, color: color, size: 24),
+        ),
+        const SizedBox(height: 3),
+        AnimatedDefaultTextStyle(
+          duration: const Duration(milliseconds: 220),
+          style: AppText.label.copyWith(color: color),
+          child: Text(item.label),
+        ),
+      ],
+    );
   }
 }
