@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -77,7 +78,7 @@ class _BitesHomeScreenState extends State<BitesHomeScreen> {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0x40FF8A3D), Color(0x10E0355F), AppColors.bg],
+              colors: [Color(0x40F2C14E), Color(0x10C08A1E), AppColors.bg],
             ),
           ),
         ),
@@ -85,6 +86,12 @@ class _BitesHomeScreenState extends State<BitesHomeScreen> {
           controller: _scroll,
           slivers: [
             SliverToBoxAdapter(child: SizedBox(height: top + 76)),
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.only(top: Gap.s, bottom: Gap.m),
+                child: _PromoCarousel(),
+              ),
+            ),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(Gap.page, Gap.s, Gap.page, Gap.m),
@@ -320,6 +327,159 @@ class BiteTile extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Auto-advancing promo banners at the top of IMAXX MINI.
+class _PromoCarousel extends StatefulWidget {
+  const _PromoCarousel();
+
+  @override
+  State<_PromoCarousel> createState() => _PromoCarouselState();
+}
+
+class _PromoCarouselState extends State<_PromoCarousel> {
+  final _pc = PageController(viewportFraction: 0.92);
+  Timer? _timer;
+  int _page = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_pc.hasClients) return;
+      _pc.animateToPage(
+        (_page + 1) % miniBanners.length,
+        duration: const Duration(milliseconds: 600),
+        curve: Curves.easeInOutCubic,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _pc.dispose();
+    super.dispose();
+  }
+
+  void _open(PromoBanner b) {
+    final shorts = b.shorts;
+    if (shorts.isNotEmpty) openBite(context, shorts, 0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width * 0.92;
+    return Column(
+      children: [
+        SizedBox(
+          height: w * 9 / 16,
+          child: PageView.builder(
+            controller: _pc,
+            itemCount: miniBanners.length,
+            onPageChanged: (i) => setState(() => _page = i),
+            itemBuilder: (_, i) {
+              final b = miniBanners[i];
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: Pressable(
+                  scale: 0.98,
+                  onTap: () => _open(b),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Image.asset(b.image, fit: BoxFit.cover),
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.transparent, Colors.black87],
+                              stops: [0.35, 1],
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 14,
+                          right: 14,
+                          bottom: 12,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      b.kicker,
+                                      style: AppText.label.copyWith(color: AppColors.gold, letterSpacing: 1.8),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      b.title.title,
+                                      style: AppText.h2,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    Text(
+                                      b.headline,
+                                      style: AppText.caption.copyWith(color: AppColors.text),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                decoration: BoxDecoration(
+                                  gradient: AppColors.goldGradient,
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.play_arrow_rounded, size: 18, color: AppColors.onGold),
+                                    const SizedBox(width: 2),
+                                    Text('Watch', style: AppText.label.copyWith(color: AppColors.onGold)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            for (var i = 0; i < miniBanners.length; i++)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 300),
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                width: i == _page ? 18 : 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: i == _page ? AppColors.gold : AppColors.strokeStrong,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

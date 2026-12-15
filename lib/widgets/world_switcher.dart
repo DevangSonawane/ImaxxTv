@@ -24,22 +24,20 @@ class WorldSwitcher extends StatelessWidget {
               active: world == World.tv,
               gradient: AppColors.goldGradient,
               onTap: () => onChanged(World.tv),
-              child: (fg) => Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.play_circle_fill_rounded, color: fg, size: 22),
-                  const SizedBox(width: 6),
-                  Text(
-                    'IMAXX',
-                    style: GoogleFonts.inter(fontSize: 19, fontWeight: FontWeight.w900, color: fg, letterSpacing: 0.6),
-                  ),
-                  const SizedBox(width: 3),
-                  Text(
-                    'TV',
-                    style: GoogleFonts.inter(fontSize: 19, fontWeight: FontWeight.w400, color: fg, letterSpacing: 0.6),
-                  ),
-                ],
-              ),
+              // Brand wordmark: in its own gold when inactive, tinted to the pill's text colour when active.
+              child: (fg) {
+                final mark = Image.asset(
+                  'assets/brand/wordmark.png',
+                  height: 17,
+                  semanticLabel: 'IMAXX TV',
+                  filterQuality: FilterQuality.medium,
+                );
+                return Center(
+                  child: world == World.tv
+                      ? ColorFiltered(colorFilter: ColorFilter.mode(fg, BlendMode.srcIn), child: mark)
+                      : mark,
+                );
+              },
             ),
           ),
           const SizedBox(width: Gap.m),
@@ -51,7 +49,7 @@ class WorldSwitcher extends StatelessWidget {
               child: (fg) => Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.local_fire_department_rounded, color: fg, size: 22),
+                  Icon(Icons.local_fire_department_rounded, color: fg, size: 19),
                   const SizedBox(width: 4),
                   Flexible(
                     child: FittedBox(
@@ -59,7 +57,7 @@ class WorldSwitcher extends StatelessWidget {
                       child: Text(
                         'IMAXX MINI',
                         style: GoogleFonts.archivoBlack(
-                          fontSize: 16,
+                          fontSize: 13,
                           color: fg,
                           letterSpacing: 1.2,
                           fontStyle: FontStyle.italic,

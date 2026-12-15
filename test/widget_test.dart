@@ -8,7 +8,7 @@ void main() {
     await tester.pumpWidget(const ImaxxApp());
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump(const Duration(seconds: 3)); // past the splash
-    expect(find.text('IMAXX'), findsOneWidget);
+    expect(find.bySemanticsLabel('IMAXX TV'), findsOneWidget);
     expect(find.text('IMAXX MINI'), findsOneWidget);
   });
 }

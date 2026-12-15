@@ -85,12 +85,90 @@ class PosterRail extends StatelessWidget {
   }
 }
 
-class ContinueWatchingRail extends StatelessWidget {
+class ContinueWatchingRail extends StatefulWidget {
   const ContinueWatchingRail({super.key, required this.items});
   final List<Media> items;
 
   @override
+  State<ContinueWatchingRail> createState() => _ContinueWatchingRailState();
+}
+
+class _ContinueWatchingRailState extends State<ContinueWatchingRail> {
+  /// Titles the user removed from the row this session.
+  final _removed = <String>{};
+
+  /// Compact Netflix-style options sheet: title header with close, then tight rows.
+  void _menu(Media m) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF2B2B2B),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
+      builder: (sheet) {
+        Widget row(IconData icon, String label, VoidCallback onTap) => InkWell(
+          onTap: () {
+            Navigator.pop(sheet);
+            onTap();
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Gap.page, vertical: 11),
+            child: Row(
+              children: [
+                Icon(icon, size: 22, color: AppColors.text),
+                const SizedBox(width: 16),
+                Text(
+                  label,
+                  style: AppText.body.copyWith(color: AppColors.text, fontWeight: FontWeight.w500),
+                ),
+              ],
+            ),
+          ),
+        );
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Gap.page, 14, 10, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(m.title, style: AppText.h2, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          const SizedBox(height: 2),
+                          Text([m.year.toString(), m.rating, m.duration].join('  ·  '), style: AppText.caption),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      style: IconButton.styleFrom(backgroundColor: const Color(0xFF444444)),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                      onPressed: () => Navigator.pop(sheet),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: AppColors.stroke),
+              const SizedBox(height: 4),
+              row(Icons.play_arrow_rounded, 'Play', () => playTitle(context, m)),
+              row(Icons.info_outline_rounded, 'Episodes & Info', () => openDetails(context, m)),
+              row(Icons.remove_circle_outline_rounded, 'Remove From Row', () {
+                setState(() => _removed.add(m.id));
+              }),
+              const SizedBox(height: 6),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final items = widget.items.where((m) => !_removed.contains(m.id)).toList();
+    if (items.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -142,12 +220,12 @@ class ContinueWatchingRail extends StatelessWidget {
                           ),
                         ],
                       ),
-                      const Expanded(
+                      Expanded(
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
                           children: [
-                            Icon(Icons.info_outline_rounded, size: 20, color: AppColors.textMuted),
-                            Icon(Icons.more_vert_rounded, size: 20, color: AppColors.textMuted),
+                            Expanded(child: _footerButton(Icons.info_outline_rounded, () => openDetails(context, m))),
+                            Container(width: 1, height: 18, color: AppColors.strokeStrong),
+                            Expanded(child: _footerButton(Icons.more_vert_rounded, () => _menu(m))),
                           ],
                         ),
                       ),
@@ -161,6 +239,13 @@ class ContinueWatchingRail extends StatelessWidget {
       ],
     );
   }
+
+  /// Full-height tap target so the small icons are easy to hit.
+  Widget _footerButton(IconData icon, VoidCallback onTap) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: onTap,
+    child: Center(child: Icon(icon, size: 20, color: AppColors.textMuted)),
+  );
 }
 
 class Top10Rail extends StatelessWidget {

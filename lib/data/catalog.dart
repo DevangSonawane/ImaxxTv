@@ -92,48 +92,6 @@ final List<Media> tvCatalog = [
     director: 'Abhishek J Sanghavi',
   ),
   const Media(
-    id: 'capture',
-    title: 'Capture',
-    type: MediaType.show,
-    seed: 1,
-    genres: ['Crime', 'Thriller', 'Suspense'],
-    year: 2026,
-    rating: 'U/A 13+',
-    duration: '1 Season',
-    original: true,
-    progress: 0.25,
-    landscapeArt: '$_land/ueYUpAO8I2U.jpg',
-    trailer: '$_vid/ueYUpAO8I2U.mp4',
-    youtubeId: 'ueYUpAO8I2U',
-    views: 486,
-    synopsis:
-        'Three inseparable friends see their lives shattered when one of them is suddenly '
-        'kidnapped. The other two race against time, through dangerous obstacles and shocking secrets, '
-        'to find the person behind it and save her before it is too late.',
-    starring: ['Ankita Sahu', 'Tejas Mahajan', 'Sparsh Kotwal', 'Ashmita Pandey', 'Gyan Prakash'],
-    director: 'Ankush Marode',
-  ),
-  const Media(
-    id: 'vanished',
-    title: 'Vanished: Gone Without a Trace',
-    type: MediaType.show,
-    seed: 8,
-    genres: ['Crime', 'Dark Suspense', 'Thriller'],
-    year: 2025,
-    rating: 'A',
-    duration: '1 Season',
-    original: true,
-    landscapeArt: '$_land/kro9dN9lcm8.jpg',
-    trailer: '$_vid/kro9dN9lcm8.mp4',
-    youtubeId: 'kro9dN9lcm8',
-    views: 830,
-    synopsis:
-        'The deeper you dig, the darker it gets. A suspense crime thriller where every smile hides '
-        'a motive and every tear conceals a truth.',
-    starring: ['Ana Ilmi', 'Prashant Sethi', 'Parree Pande', 'Uday Bharti'],
-    director: 'Rajesh Tibrewal',
-  ),
-  const Media(
     id: 'prankster',
     title: 'Prankster',
     type: MediaType.show,
@@ -187,26 +145,6 @@ final List<Media> tvCatalog = [
         'a regional feature. Produced by N. Sudarshan.',
     starring: ['Aakarsh Adithya', 'Sharanya Pattanashetty'],
     director: 'Jyothi Lakshmi N.',
-  ),
-  const Media(
-    id: 'visit',
-    title: 'The Visit',
-    type: MediaType.movie,
-    seed: 2,
-    genres: ['Horror', 'Thriller', 'Survival'],
-    year: 2025,
-    rating: 'U/A 16+',
-    duration: 'Web Film',
-    landscapeArt: '$_land/2XAEUxejX-s.jpg',
-    trailer: '$_vid/2XAEUxejX-s.mp4',
-    youtubeId: '2XAEUxejX-s',
-    views: 366,
-    synopsis:
-        'Five best friends plan a trip to watch the Chirbatti, paranormal ghost lights, and miss '
-        'the news that a pandemic virus is turning humans into evil creatures. Now they must fight the '
-        'infected to survive.',
-    starring: ['Roshni Singh', 'Mukul Chauhan', 'Priya Thakur', 'Preeti Mishra', 'Abhishek Khandelwal'],
-    director: 'Neha Giri',
   ),
   const Media(
     id: 'tmls',
@@ -323,17 +261,7 @@ final List<Media> tvClips = [
 ];
 
 /// Seconds of disclaimer / logo cards at the head of each trailer, skipped in Clips.
-const _trailerIntro = {
-  'v3': 16,
-  'bba': 8,
-  'prankster': 12,
-  'capture': 8,
-  'vanished': 12,
-  'bayakegalu': 30,
-  'visit': 4,
-  'tmls': 4,
-  'candid': 4,
-};
+const _trailerIntro = {'v3': 16, 'bba': 8, 'prankster': 12, 'bayakegalu': 30, 'tmls': 4, 'candid': 4};
 
 /// IMAXX MINI: the vertical Shorts from the channel, most watched first.
 final List<Media> bitesCatalog = [
@@ -425,13 +353,35 @@ const Map<String, List<Extra>> extrasByTitle = {
     Extra('CADG-YuqrEA', 'Teaser'),
   ],
   'prankster': [Extra('EpRdorJrLTQ', 'Official Trailer', playable: true), Extra('yQtwthKHiZI', 'Trailer')],
-  'capture': [Extra('ueYUpAO8I2U', 'Official Trailer', playable: true)],
-  'vanished': [Extra('kro9dN9lcm8', 'Teaser', playable: true)],
   'bayakegalu': [Extra('sRIklkHVhxw', 'Teaser', playable: true)],
-  'visit': [Extra('2XAEUxejX-s', 'Official Trailer', playable: true)],
   'tmls': [Extra('tbxvaAG86N4', 'Official Trailer', playable: true)],
   'tanned': [Extra('4CDh4BDOYgc', 'Season 1 Promo')],
   'pisachni': [Extra('0jXODrLs7E8', 'First Look')],
   'asuraa': [Extra('6Rx8ulKCfJE', 'Motion Poster')],
   'silence': [Extra('G1COEr67xUY', 'Behind the Scenes')],
 };
+
+/// Promotional banners at the top of IMAXX MINI: widescreen key art from the
+/// channel, each opening that title's Shorts.
+class PromoBanner {
+  const PromoBanner(this.titleId, this.image, this.kicker, this.headline);
+  final String titleId;
+  final String image;
+  final String kicker;
+  final String headline;
+
+  Media get title => titleById(titleId);
+  List<Media> get shorts => bitesCatalog.where((b) => b.id.startsWith('$titleId-clip-')).toList();
+}
+
+const miniBanners = [
+  PromoBanner('candid', '$_land/CADG-YuqrEA.jpg', 'NEW EPISODES WEEKLY', 'Bold chats. Bolder truths.'),
+  PromoBanner('v3', '$_land/I0EDQAyAsYs.jpg', 'NOW STREAMING', 'Every smile hides a motive.'),
+  PromoBanner('bba', '$_land/46aWuocrN40.jpg', 'COMEDY ORIGINAL', 'One wedding. Total aafat.'),
+  PromoBanner(
+    'bayakegalu',
+    '$_land/sRIklkHVhxw.jpg',
+    '21+ FESTIVAL AWARDS',
+    'The Kannada film everyone is talking about.',
+  ),
+];

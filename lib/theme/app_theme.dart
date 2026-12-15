@@ -32,13 +32,10 @@ class AppColors {
     stops: [0.0, 0.45, 1.0],
   );
 
-  /// Accent for the second "IMAXX MINI" world (vertical Shorts) — warmer gold → ember.
-  static const emberGradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFFFFD86B), Color(0xFFFF8A3D), Color(0xFFE0355F)],
-  );
-  static const ember = Color(0xFFFF8A3D);
+  /// Accent for the "IMAXX MINI" world. It now shares IMAXX TV's gold so both worlds
+  /// read as one brand; kept as separate names so MINI can diverge again later.
+  static const emberGradient = goldGradient;
+  static const ember = gold;
 }
 
 /// Spacing scale (dp), measured from Netflix's Android layout.
