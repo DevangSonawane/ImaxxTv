@@ -138,7 +138,7 @@ class _WhosWatchingScreenState extends State<WhosWatchingScreen> {
                         child: Center(
                           child: _manage
                               ? Text('Manage Profiles', style: AppText.h2)
-                              : Image.asset('assets/brand/wordmark.png', height: 22),
+                              : Image.asset('assets/brand/wordmark_tv.png', height: 22),
                         ),
                       ),
                       SizedBox(

@@ -115,7 +115,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               child: Row(
                 children: [
                   const SizedBox(width: 18),
-                  Image.asset('assets/brand/wordmark.png', height: 22),
+                  Image.asset('assets/brand/wordmark_tv.png', height: 22),
                   const Spacer(),
                   TextButton(
                     onPressed: () => showToast(context, 'Privacy policy coming soon'),

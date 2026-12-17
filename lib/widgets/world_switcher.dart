@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../theme/app_theme.dart';
 import 'common.dart';
@@ -23,21 +22,9 @@ class WorldSwitcher extends StatelessWidget {
             child: _WorldPill(
               active: world == World.tv,
               gradient: AppColors.goldGradient,
+              asset: 'assets/brand/wordmark_tv.png',
+              label: 'IMAXX TV',
               onTap: () => onChanged(World.tv),
-              // Brand wordmark: in its own gold when inactive, tinted to the pill's text colour when active.
-              child: (fg) {
-                final mark = Image.asset(
-                  'assets/brand/wordmark.png',
-                  height: 17,
-                  semanticLabel: 'IMAXX TV',
-                  filterQuality: FilterQuality.medium,
-                );
-                return Center(
-                  child: world == World.tv
-                      ? ColorFiltered(colorFilter: ColorFilter.mode(fg, BlendMode.srcIn), child: mark)
-                      : mark,
-                );
-              },
             ),
           ),
           const SizedBox(width: Gap.m),
@@ -45,28 +32,9 @@ class WorldSwitcher extends StatelessWidget {
             child: _WorldPill(
               active: world == World.bites,
               gradient: AppColors.emberGradient,
+              asset: 'assets/brand/wordmark_mini.png',
+              label: 'IMAXX MINI',
               onTap: () => onChanged(World.bites),
-              child: (fg) => Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.local_fire_department_rounded, color: fg, size: 19),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        'IMAXX MINI',
-                        style: GoogleFonts.archivoBlack(
-                          fontSize: 13,
-                          color: fg,
-                          letterSpacing: 1.2,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
         ],
@@ -75,47 +43,89 @@ class WorldSwitcher extends StatelessWidget {
   }
 }
 
+/// One world button. The gold logo is always shown in its own colours (never
+/// tinted): the selected pill gets a gold border and glow, the other is dimmed.
 class _WorldPill extends StatelessWidget {
-  const _WorldPill({required this.active, required this.gradient, required this.onTap, required this.child});
+  const _WorldPill({
+    required this.active,
+    required this.gradient,
+    required this.asset,
+    required this.label,
+    required this.onTap,
+  });
   final bool active;
   final Gradient gradient;
+  final String asset, label;
   final VoidCallback onTap;
-  final Widget Function(Color fg) child;
 
   @override
   Widget build(BuildContext context) {
-    const r = 16.0;
+    const r = 16.0, border = 1.6;
     const dur = Duration(milliseconds: 280);
-    return Pressable(
-      onTap: onTap,
-      child: Container(
-        height: 52,
-        padding: const EdgeInsets.all(1.6), // gradient border thickness
-        decoration: BoxDecoration(
-          gradient: gradient,
-          borderRadius: BorderRadius.circular(r),
-          boxShadow: active
-              ? [
-                  BoxShadow(
-                    color: gradient.colors[1].withValues(alpha: 0.35),
-                    blurRadius: 18,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
-              : null,
-        ),
+    final glow = gradient.colors[1];
+    return Semantics(
+      button: true,
+      selected: active,
+      label: label,
+      child: Pressable(
+        onTap: onTap,
         child: AnimatedContainer(
           duration: dur,
           curve: Curves.easeOutCubic,
+          height: 52,
+          padding: const EdgeInsets.all(border),
           decoration: BoxDecoration(
-            color: active ? Colors.transparent : AppColors.bgElevated,
-            borderRadius: BorderRadius.circular(r - 1.6),
+            // Gold ring when selected, a hairline otherwise.
+            gradient: active ? gradient : null,
+            color: active ? null : AppColors.stroke,
+            borderRadius: BorderRadius.circular(r),
+            boxShadow: [
+              BoxShadow(
+                color: glow.withValues(alpha: active ? 0.28 : 0),
+                blurRadius: 18,
+                offset: const Offset(0, 4),
+              ),
+            ],
           ),
-          alignment: Alignment.center,
-          child: TweenAnimationBuilder<Color?>(
+          child: AnimatedContainer(
             duration: dur,
-            tween: ColorTween(end: active ? AppColors.onGold : AppColors.text),
-            builder: (_, c, _) => child(c ?? AppColors.text),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(r - border),
+              // A warm dark fill so the gold logo reads clearly on the selected pill.
+              gradient: active
+                  ? LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color.alphaBlend(glow.withValues(alpha: 0.16), AppColors.bgElevated),
+                        AppColors.bgElevated,
+                      ],
+                    )
+                  : null,
+              color: active ? null : AppColors.bgElevated,
+            ),
+            alignment: Alignment.center,
+            child: AnimatedOpacity(
+              duration: dur,
+              opacity: active ? 1 : 0.45,
+              child: AnimatedScale(
+                duration: dur,
+                curve: Curves.easeOutCubic,
+                scale: active ? 1 : 0.94,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Image.asset(
+                    asset,
+                    height: 22,
+                    excludeFromSemantics: true,
+                    filterQuality: FilterQuality.high,
+                    isAntiAlias: true,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),

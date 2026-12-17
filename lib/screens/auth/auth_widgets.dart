@@ -36,7 +36,7 @@ class AuthScaffold extends StatelessWidget {
                           )
                         : null,
                   ),
-                  Expanded(child: Center(child: Image.asset('assets/brand/wordmark.png', height: 22))),
+                  Expanded(child: Center(child: Image.asset('assets/brand/wordmark_tv.png', height: 22))),
                   SizedBox(width: 56, child: action),
                 ],
               ),
