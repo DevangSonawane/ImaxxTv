@@ -2,12 +2,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// Animated brand intro, built from layers cut from the logo (assets/brand/splash_*.png):
-/// 1. the camera frame / grill draws in,
-/// 2. the film reel (side + face, as one wheel) rolls into place, its face spinning
-///    in the logo's perspective,
-/// 3. "IMAXX TV · DIGITAL PRIVATE LIMITED" rises in,
-/// then the whole layer fades to reveal the app.
+import '../theme/app_theme.dart';
+
+/// Netflix-style animated brand intro using the IMAXX TV wordmark
+/// (`assets/brand/wordmark_tv.png`):
+/// 1. the wordmark emerges from pure black with a subtle warm gold glow,
+/// 2. a soft metallic glint sweeps across the gold lettering,
+/// 3. the logo zooms toward the viewer and fades away to reveal the app.
 class SplashOverlay extends StatefulWidget {
   const SplashOverlay({super.key, required this.onDone});
   final VoidCallback onDone;
@@ -16,19 +17,11 @@ class SplashOverlay extends StatefulWidget {
   State<SplashOverlay> createState() => _SplashOverlayState();
 }
 
-/// Layer boxes in the logo's 1024px space, relative to the cropped area (x 300, y 210).
-/// The reel is cut as one wheel: its cylinder side and its front face.
-const _w = 440.0, _h = 602.0;
-const _frame = Rect.fromLTWH(0, 0, 440, 438);
-const _reelSide = Rect.fromLTWH(129, 80, 279, 275);
-const _reelFace = Rect.fromLTWH(169, 80, 239, 275);
-const _text = Rect.fromLTWH(0, 438, 440, 164);
-
-/// Horizontal / vertical radius of the reel face in the logo (119 / 137).
-const _squash = 119 / 137;
-
 class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 3200))
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2400),
+  )
     ..addStatusListener((s) {
       if (s == AnimationStatus.completed) widget.onDone();
     })
@@ -37,10 +30,12 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
   Animation<double> _phase(double a, double b, [Curve curve = Curves.easeOutCubic]) =>
       CurvedAnimation(parent: _c, curve: Interval(a, b, curve: curve));
 
-  late final _frameIn = _phase(0.0, 0.28);
-  late final _reelIn = _phase(0.2, 0.66, Curves.easeOutQuart);
-  late final _textIn = _phase(0.6, 0.84);
-  late final _out = _phase(0.9, 1.0, Curves.easeIn);
+  late final _fadeIn = _phase(0.0, 0.24, Curves.easeOut);
+  late final _settle = _phase(0.0, 0.42, Curves.easeOutCubic);
+  late final _sheen = _phase(0.24, 0.66, Curves.easeInOutSine);
+  late final _zoom = _phase(0.66, 1.0, Curves.easeInCubic);
+  late final _logoOut = _phase(0.70, 0.94, Curves.easeIn);
+  late final _bgOut = _phase(0.78, 1.0, Curves.easeIn);
 
   @override
   void dispose() {
@@ -50,88 +45,78 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
 
   @override
   Widget build(BuildContext context) {
-    final width = math.min(MediaQuery.sizeOf(context).width * 0.62, 320.0);
-    final k = width / _w;
-    Rect box(Rect r) => Rect.fromLTWH(r.left * k, r.top * k, r.width * k, r.height * k);
+    final logoWidth = math.min(MediaQuery.sizeOf(context).width * 0.68, 300.0);
 
     return AnimatedBuilder(
       animation: _c,
       builder: (context, _) {
-        final f = _frameIn.value, r = _reelIn.value, t = _textIn.value;
-        // The wheel rolls in from the left along the grill while its face turns 1.5 times.
-        final roll = Offset(-70 * k * (1 - r), 0);
-        final reelOpacity = (r * 2.5).clamp(0.0, 1.0);
-        final spin = -(1 - r) * math.pi * 3;
+        final inAlpha = _fadeIn.value;
+        final outAlpha = 1.0 - _logoOut.value;
+        final logoOpacity = (inAlpha * outAlpha).clamp(0.0, 1.0);
+        final scale = (0.86 + 0.14 * _settle.value) + (0.72 * _zoom.value);
+        final glowAlpha = (0.22 * math.sin(math.pi * _c.value)).clamp(0.0, 0.22);
+
+        // Sweep a diagonal highlight strictly across the opaque pixels of the wordmark.
+        final s = _sheen.value;
+        final sweepX = -1.4 + 2.8 * s;
+        final sheenActive = s > 0.0 && s < 1.0;
+
+        Widget logo = Image.asset(
+          'assets/brand/wordmark_tv.png',
+          width: logoWidth,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.high,
+          isAntiAlias: true,
+        );
+
+        if (sheenActive) {
+          logo = ShaderMask(
+            blendMode: BlendMode.srcATop,
+            shaderCallback: (bounds) => LinearGradient(
+              begin: Alignment(sweepX - 0.35, -0.4),
+              end: Alignment(sweepX + 0.35, 0.4),
+              colors: const [
+                Colors.transparent,
+                Color(0x66FFF8DF),
+                Colors.transparent,
+              ],
+              stops: const [0.0, 0.5, 1.0],
+            ).createShader(bounds),
+            child: logo,
+          );
+        }
 
         return Opacity(
-          opacity: 1 - _out.value,
+          opacity: (1.0 - _bgOut.value).clamp(0.0, 1.0),
           child: ColoredBox(
             color: Colors.black,
-            child: Center(
-              child: Transform.scale(
-                scale: 1 + 0.04 * _out.value,
-                child: SizedBox(
-                  width: _w * k,
-                  height: _h * k,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      // 1. Camera frame / grill: fades in while settling from slightly larger.
-                      Positioned.fromRect(
-                        rect: box(_frame),
-                        child: Opacity(
-                          opacity: f,
-                          child: Transform.scale(
-                            scale: 1.08 - 0.08 * f,
-                            child: Image.asset('assets/brand/splash_frame.png', fit: BoxFit.fill),
-                          ),
-                        ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                if (glowAlpha > 0)
+                  Container(
+                    width: logoWidth * 1.4,
+                    height: logoWidth * 0.7,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          AppColors.gold.withValues(alpha: glowAlpha),
+                          AppColors.goldDeep.withValues(alpha: glowAlpha * 0.35),
+                          Colors.transparent,
+                        ],
+                        stops: const [0.0, 0.45, 1.0],
                       ),
-                      // 2a. Reel side (the cylinder): travels with the face. A turning cylinder's
-                      // side looks the same at every angle, so it moves but does not rotate.
-                      Positioned.fromRect(
-                        rect: box(_reelSide),
-                        child: Transform.translate(
-                          offset: roll,
-                          child: Opacity(
-                            opacity: reelOpacity,
-                            child: Image.asset('assets/brand/splash_reel_side.png', fit: BoxFit.fill),
-                          ),
-                        ),
-                      ),
-                      // 2b. Reel face: an ellipse in the logo's perspective, so it turns in
-                      // "circle space": un-squash, rotate, squash back.
-                      Positioned.fromRect(
-                        rect: box(_reelFace),
-                        child: Transform.translate(
-                          offset: roll,
-                          child: Opacity(
-                            opacity: reelOpacity,
-                            child: Transform(
-                              alignment: Alignment.center,
-                              transform: Matrix4.diagonal3Values(_squash, 1, 1)
-                                ..rotateZ(spin)
-                                ..multiply(Matrix4.diagonal3Values(1 / _squash, 1, 1)),
-                              child: Image.asset('assets/brand/splash_reel_face.png', fit: BoxFit.fill),
-                            ),
-                          ),
-                        ),
-                      ),
-                      // 3. Wordmark rises in.
-                      Positioned.fromRect(
-                        rect: box(_text),
-                        child: Opacity(
-                          opacity: t,
-                          child: Transform.translate(
-                            offset: Offset(0, 18 * k * (1 - t)),
-                            child: Image.asset('assets/brand/splash_text.png', fit: BoxFit.fill),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
+                  ),
+                Opacity(
+                  opacity: logoOpacity,
+                  child: Transform.scale(
+                    scale: scale,
+                    child: logo,
                   ),
                 ),
-              ),
+              ],
             ),
           ),
         );
