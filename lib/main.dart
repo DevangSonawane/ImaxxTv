@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'core/auth/session.dart';
+import 'screens/auth/welcome_screen.dart';
+import 'screens/profiles/whos_watching_screen.dart';
 import 'screens/root_shell.dart';
 import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
@@ -13,8 +16,13 @@ void main() {
   runApp(const ImaxxApp());
 }
 
+final appNavigatorKey = GlobalKey<NavigatorState>();
+
 class ImaxxApp extends StatefulWidget {
-  const ImaxxApp({super.key});
+  const ImaxxApp({super.key, this.restoreSession = true});
+
+  /// Tests turn this off so no secure storage / network is touched.
+  final bool restoreSession;
 
   @override
   State<ImaxxApp> createState() => _ImaxxAppState();
@@ -24,20 +32,78 @@ class _ImaxxAppState extends State<ImaxxApp> {
   bool _splash = true;
 
   @override
+  void initState() {
+    super.initState();
+    // Restore the saved session while the splash plays.
+    if (widget.restoreSession) session.restore();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'IMAXX TV',
+      navigatorKey: appNavigatorKey,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.dark,
       scrollBehavior: const PremiumScrollBehavior(),
       // The app builds under the splash so it is ready the moment the splash fades.
       home: AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppTheme.overlayStyle,
-        child: Stack(children: [
-          const RootShell(),
-          if (_splash) Positioned.fill(child: SplashOverlay(onDone: () => setState(() => _splash = false))),
-        ]),
+        child: Stack(
+          children: [
+            AuthGate(enabled: widget.restoreSession),
+            if (_splash) Positioned.fill(child: SplashOverlay(onDone: () => setState(() => _splash = false))),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+/// Picks the root screen from the session stage: welcome → "Who's watching" → home.
+/// When the stage changes, any pushed screens (sign-in steps, settings) are cleared.
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key, this.enabled = true});
+
+  /// When false (tests), shows the home shell directly.
+  final bool enabled;
+
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  late SessionStage _stage = session.stage;
+
+  @override
+  void initState() {
+    super.initState();
+    session.addListener(_onSession);
+  }
+
+  @override
+  void dispose() {
+    session.removeListener(_onSession);
+    super.dispose();
+  }
+
+  void _onSession() {
+    if (session.stage == _stage) return;
+    setState(() => _stage = session.stage);
+    appNavigatorKey.currentState?.popUntil((r) => r.isFirst);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) return const RootShell();
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 350),
+      child: switch (_stage) {
+        SessionStage.loading => const ColoredBox(key: ValueKey('loading'), color: Colors.black),
+        SessionStage.signedOut => const WelcomeScreen(key: ValueKey('welcome')),
+        SessionStage.choosingProfile => const WhosWatchingScreen(key: ValueKey('profiles')),
+        SessionStage.watching => RootShell(key: ValueKey('home-${session.activeProfile?.id}')),
+      },
     );
   }
 }

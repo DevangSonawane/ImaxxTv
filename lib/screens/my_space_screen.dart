@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../core/auth/session.dart';
 import '../data/mock_data.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/rails.dart';
+import 'account/account_screen.dart';
+import 'profiles/profile_avatar.dart';
 
 class MySpaceScreen extends StatelessWidget {
   const MySpaceScreen({super.key, this.gradient = AppColors.goldGradient});
@@ -28,27 +31,42 @@ class MySpaceScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 24),
-        Center(
-          child: Container(
-            padding: const EdgeInsets.all(2.5),
-            decoration: BoxDecoration(gradient: gradient, borderRadius: BorderRadius.circular(18)),
-            child: Container(
-              width: 84,
-              height: 84,
-              decoration: BoxDecoration(color: AppColors.surfaceHigh, borderRadius: BorderRadius.circular(16)),
-              child: const Icon(Icons.person_rounded, size: 52, color: AppColors.textMuted),
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Profile ABC', style: AppText.h2),
-              const Icon(Icons.keyboard_arrow_down_rounded),
-            ],
-          ),
+        ListenableBuilder(
+          listenable: session,
+          builder: (context, _) {
+            final p = session.activeProfile;
+            return Pressable(
+              scale: 0.98,
+              onTap: session.switchProfile,
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(gradient: gradient, borderRadius: BorderRadius.circular(18)),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: p == null
+                          ? Container(
+                              width: 84,
+                              height: 84,
+                              color: AppColors.surfaceHigh,
+                              child: const Icon(Icons.person_rounded, size: 52, color: AppColors.textMuted),
+                            )
+                          : ProfileAvatar(avatar: p.avatar, kids: p.isKids, size: 84),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(p?.name ?? 'Profile', style: AppText.h2),
+                      const Icon(Icons.keyboard_arrow_down_rounded),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
         ),
         const SizedBox(height: 4),
         Center(
@@ -61,17 +79,26 @@ class MySpaceScreen extends StatelessWidget {
         PosterRail(title: 'Trailers You\'ve Watched', items: tvSlice(12, 8)),
         const SizedBox(height: 12),
         _tile(Icons.workspace_premium_outlined, 'Subscription', 'Manage your plan', gradient),
+        _tile(Icons.people_outline_rounded, 'Switch Profiles', 'Who\'s watching?', gradient, session.switchProfile),
+        _tile(
+          Icons.manage_accounts_outlined,
+          'Account',
+          'Password, parental PIN, devices',
+          gradient,
+          () => Navigator.of(context).push(SmoothRoute(const AccountScreen())),
+        ),
         _tile(Icons.settings_outlined, 'App Settings', 'Playback, downloads, language', gradient),
         _tile(Icons.help_outline_rounded, 'Help & Support', '', gradient),
+        _tile(Icons.logout_rounded, 'Sign Out', session.user?.handle ?? '', gradient, session.logout),
       ],
     );
   }
 
-  Widget _tile(IconData icon, String title, String sub, Gradient g) => Padding(
+  Widget _tile(IconData icon, String title, String sub, Gradient g, [VoidCallback? onTap]) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: Gap.page, vertical: 5),
     child: Pressable(
       scale: 0.98,
-      onTap: () {},
+      onTap: onTap ?? () {},
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(

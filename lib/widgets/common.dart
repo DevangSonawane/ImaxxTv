@@ -247,8 +247,9 @@ class GoldBadge extends StatelessWidget {
 
 /// Smooth slide-up + fade route used for detail pages.
 class SmoothRoute<T> extends PageRouteBuilder<T> {
-  SmoothRoute(Widget page)
+  SmoothRoute(Widget page, {String? name})
     : super(
+        settings: RouteSettings(name: name),
         transitionDuration: const Duration(milliseconds: 380),
         reverseTransitionDuration: const Duration(milliseconds: 280),
         pageBuilder: (_, _, _) => page,

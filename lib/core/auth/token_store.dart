@@ -1,0 +1,91 @@
+import 'dart:io' show Platform;
+import 'dart:math';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+/// Keeps the token pair and this install's deviceId in the platform keystore.
+/// Tokens are also cached in memory so each request doesn't hit the keystore.
+class TokenStore {
+  TokenStore({FlutterSecureStorage? storage}) : _s = storage ?? const FlutterSecureStorage();
+
+  final FlutterSecureStorage _s;
+
+  static const _kAccess = 'auth.accessToken';
+  static const _kRefresh = 'auth.refreshToken';
+  static const _kDevice = 'device.id';
+  static const _kProfile = 'profile.lastId';
+
+  String? _access, _refresh;
+  bool _loaded = false;
+
+  Future<void> _load() async {
+    if (_loaded) return;
+    _access = await _s.read(key: _kAccess);
+    _refresh = await _s.read(key: _kRefresh);
+    _loaded = true;
+  }
+
+  Future<String?> accessToken() async {
+    await _load();
+    return _access;
+  }
+
+  Future<String?> refreshToken() async {
+    await _load();
+    return _refresh;
+  }
+
+  Future<bool> get hasSession async => (await refreshToken()) != null;
+
+  /// Saves `accessToken` / `refreshToken` from a login or refresh response.
+  Future<void> save(Map<String, dynamic> data) async {
+    final a = data['accessToken'] as String?, r = data['refreshToken'] as String?;
+    if (a != null) {
+      _access = a;
+      await _s.write(key: _kAccess, value: a);
+    }
+    if (r != null) {
+      _refresh = r;
+      await _s.write(key: _kRefresh, value: r);
+    }
+    _loaded = true;
+  }
+
+  Future<void> clear() async {
+    _access = _refresh = null;
+    _loaded = true;
+    await _s.delete(key: _kAccess);
+    await _s.delete(key: _kRefresh);
+    await _s.delete(key: _kProfile);
+  }
+
+  Future<String?> lastProfileId() => _s.read(key: _kProfile);
+  Future<void> setLastProfileId(String? id) =>
+      id == null ? _s.delete(key: _kProfile) : _s.write(key: _kProfile, value: id);
+
+  /// Generated once on first launch and kept forever (survives logout).
+  Future<String> deviceId() async {
+    final existing = await _s.read(key: _kDevice);
+    if (existing != null) return existing;
+    final id = _uuidV4();
+    await _s.write(key: _kDevice, value: id);
+    return id;
+  }
+
+  /// The `device` object every login sends.
+  Future<Map<String, dynamic>> device() async => {
+    'deviceId': await deviceId(),
+    'platform': Platform.isIOS ? 'ios' : 'android',
+    'deviceName': Platform.isIOS ? 'iPhone' : 'Android phone',
+    'appVersion': '1.0.0',
+  };
+
+  static String _uuidV4() {
+    final r = Random.secure();
+    final b = List<int>.generate(16, (_) => r.nextInt(256));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+  }
+}
