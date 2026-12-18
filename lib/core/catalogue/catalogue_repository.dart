@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../data/mock_data.dart';
@@ -112,7 +114,16 @@ class PersonView {
 
 /// What a Play button opens. `source` is an https HLS URL or a bundled asset path.
 class PlaySource {
-  const PlaySource({required this.source, required this.label, this.isTrailer = true, this.progress, this.startAt});
+  const PlaySource({
+    required this.source,
+    required this.label,
+    this.isTrailer = true,
+    this.progress,
+    this.startAt,
+    this.sessionId,
+    this.subtitles = const [],
+    this.reload,
+  });
   final String source;
   final String label;
   final bool isTrailer;
@@ -120,6 +131,13 @@ class PlaySource {
   /// Set only for the main video: the player then sends the progress heartbeat.
   final ProgressTarget? progress;
   final Duration? startAt;
+
+  /// Main video only: the playback session to keep alive and close.
+  final String? sessionId;
+  final List<SubtitleTrack> subtitles;
+
+  /// Asks for a new signed link (the old one answers `403 STREAM_LINK_EXPIRED`).
+  final Future<PlaySource?> Function()? reload;
 
   bool get isNetwork => source.startsWith('http');
 }
@@ -341,18 +359,87 @@ class CatalogueRepository extends ChangeNotifier {
         rethrow;
       }
     }
-    return PlaySource(source: link.hlsUrl, label: '${m.title} · Trailer');
+    return PlaySource(
+      source: link.hlsUrl,
+      label: '${m.title} · Trailer',
+      subtitles: link.subtitles,
+      reload: () {
+        _trailers.remove(m.id);
+        return trailer(m);
+      },
+    );
   }
 
-  /// What "Play" opens. The main video (with the progress heartbeat) needs the
-  /// playback API (Part 8); until then Play falls back to the trailer.
-  Future<PlaySource?> play(Media m, {Episode? episode}) => trailer(m);
+  /// Thrown by [play] when nobody is signed in: even free titles need a login.
+  static const signInRequired = 'SIGN_IN_REQUIRED';
+
+  /// What "Play" opens: the main video, starting at the resume point. A series without
+  /// an [episode] plays the one to resume, else its first. Bundled titles only have
+  /// trailers. Null when there is nothing to play yet (coming soon, no episodes).
+  Future<PlaySource?> play(Media m, {Episode? episode}) async {
+    if (!m.fromApi) return trailer(m);
+    if (m.publishAt != null && m.publishAt!.isAfter(DateTime.now())) return null;
+    if (!hasProfile) throw ApiException(signInRequired, 'Sign in to watch ${m.title}.', status: 401);
+
+    var episodeId = episode?.id;
+    var label = episode == null ? m.title : '${m.title} · ${episode.title}';
+    if (m.isShow && episodeId == null) {
+      final d = await api.title(m.slug ?? m.id);
+      final r = d.resume;
+      if (r?.episodeId != null) {
+        episodeId = r!.episodeId;
+        if (r.episodeLabel != null) label = '${m.title} · ${r.episodeLabel}';
+      } else {
+        for (final s in d.seasons) {
+          final first = (await api.episodes(m.slug ?? m.id, s.seasonNumber)).episodes.firstOrNull;
+          if (first == null) continue;
+          episodeId = first.id;
+          label = '${m.title} · S${s.seasonNumber} E${first.episodeNumber}';
+          break;
+        }
+      }
+      if (episodeId == null) return null;
+    }
+    return _playSource(m, episodeId, label);
+  }
+
+  Future<PlaySource> _playSource(Media m, String? episodeId, String label) async {
+    final p = episodeId == null ? await api.playTitle(m.id) : await api.playEpisode(episodeId);
+    return PlaySource(
+      source: p.hlsUrl,
+      label: label,
+      isTrailer: false,
+      progress: ProgressTarget(titleId: m.id, episodeId: episodeId),
+      startAt: p.resumeSeconds == null ? null : Duration(seconds: p.resumeSeconds!),
+      sessionId: p.sessionId,
+      subtitles: p.subtitles,
+      reload: () => _playSource(m, episodeId, label),
+    );
+  }
+
+  /// Keeps a main-video session alive; null for trailers.
+  PlaybackSession? playbackSession(PlaySource s) => s.sessionId == null ? null : PlaybackSession(api, s.sessionId!);
+
+  /// For a link that was fetched but never opened (the user left the screen meanwhile).
+  void discard(PlaySource? s) {
+    if (s?.sessionId != null) api.endPlayback(s!.sessionId!).catchError((_) {});
+  }
 
   /// Heartbeat for a main-video player (every ~15 s, and on pause / seek / exit).
   ProgressReporter? progressReporter(ProgressTarget? target) =>
       target == null || !hasProfile ? null : ProgressReporter(api, target, onCompleted: _invalidatePersonal);
 
   void _invalidatePersonal() => notifyListeners();
+
+  /// Ticks when a main video closed and its position is saved, so an open title page
+  /// can refresh its Resume label and episode progress.
+  final watched = ValueNotifier<int>(0);
+
+  /// A different profile is watching: forget the last one's my-list state.
+  void onProfileChanged() {
+    _listOverrides.clear();
+    notifyListeners();
+  }
 
   // ---------------------------------------------------------------- browse
 
@@ -697,6 +784,25 @@ class ProgressReporter {
         _completed = true;
         onCompleted?.call();
       }
+    } on ApiException catch (_) {}
+  }
+}
+
+/// Keeps a playback session alive while the player is open: a heartbeat every 60 s,
+/// then [close]. Failures are swallowed; the next beat tries again.
+class PlaybackSession {
+  PlaybackSession(this._api, this.id, {Duration interval = const Duration(seconds: 60)}) {
+    _timer = Timer.periodic(interval, (_) => _api.playbackHeartbeat(id).catchError((_) {}));
+  }
+
+  final CatalogueApi _api;
+  final String id;
+  late final Timer _timer;
+
+  Future<void> close() async {
+    _timer.cancel();
+    try {
+      await _api.endPlayback(id);
     } on ApiException catch (_) {}
   }
 }

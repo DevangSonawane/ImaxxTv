@@ -10,6 +10,17 @@ class TvPlatform {
   TvPlatform._();
   static const _channel = MethodChannel('imaxx/platform');
 
+  /// The API's platform name for this television: `android_tv`, `fire_tv` or `jio_stb`.
+  static Future<String> name() async {
+    try {
+      return await _channel.invokeMethod<String>('tvPlatform') ?? 'android_tv';
+    } on PlatformException {
+      return 'android_tv';
+    } on MissingPluginException {
+      return 'android_tv';
+    }
+  }
+
   static Future<bool> isBigScreen() async {
     if (_forceBigScreen) return true;
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;

@@ -35,7 +35,7 @@
                 <Label id="heroSynopsis" translation="[0, 164]" width="820" wrap="true" maxLines="3" color="0xA6A6ACFF">
                     <Font role="font" uri="font:SystemFontFile" size="24"/>
                 </Label>
-                <Label id="heroHint" translation="[0, 290]" text="OK  details      ▶‖  play trailer" color="0x6C6C73FF">
+                <Label id="heroHint" translation="[0, 290]" text="OK  details      ▶‖  play" color="0x6C6C73FF">
                     <Font role="font" uri="font:SystemFontFile" size="20"/>
                 </Label>
             </Group>
@@ -60,6 +60,9 @@
             <Label text="My Space" translation="[96, 170]" color="0xF5F5F4FF">
                 <Font role="font" uri="font:BoldSystemFontFile" size="40"/>
             </Label>
+            <Label id="mylistNote" translation="[96, 250]" color="0xA6A6ACFF">
+                <Font role="font" uri="font:SystemFontFile" size="24"/>
+            </Label>
             <RowList id="mylistRails" translation="[96, 250]" itemComponentName="RailItem"
                      itemSize="[1824, 400]" numRows="2" itemSpacing="[0, 20]"
                      rowItemSpacing="[[24, 0]]" showRowLabel="[true]" rowLabelOffset="[[0, 14]]"
@@ -69,23 +72,62 @@
 
         <!-- Account / TV sign-in -->
         <Group id="accountPage" visible="false" translation="[96, 220]">
-            <Label text="Sign in with your phone" color="0xF5F5F4FF">
-                <Font role="font" uri="font:BoldSystemFontFile" size="56"/>
+            <Group id="signInGroup">
+                <Label text="Sign in with your phone" color="0xF5F5F4FF">
+                    <Font role="font" uri="font:BoldSystemFontFile" size="56"/>
+                </Label>
+                <Label text="1.  Open the IMAXX app on your phone" translation="[0, 110]" color="0xF5F5F4FF">
+                    <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+                </Label>
+                <Label text="2.  Go to Account → Sign in on TV" translation="[0, 160]" color="0xF5F5F4FF">
+                    <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+                </Label>
+                <Label text="3.  Enter this code" translation="[0, 210]" color="0xF5F5F4FF">
+                    <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+                </Label>
+                <Label id="tvCode" translation="[0, 290]" color="0xF2C14EFF">
+                    <Font role="font" uri="font:BoldSystemFontFile" size="96"/>
+                </Label>
+                <Label id="signInNote" translation="[0, 430]" color="0xA6A6ACFF">
+                    <Font role="font" uri="font:SystemFontFile" size="24"/>
+                </Label>
+            </Group>
+            <Group id="signedInGroup" visible="false">
+                <Label text="Account" color="0xF5F5F4FF">
+                    <Font role="font" uri="font:BoldSystemFontFile" size="40"/>
+                </Label>
+                <Label id="accountName" translation="[0, 80]" color="0xF5F5F4FF">
+                    <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+                </Label>
+                <Label id="accountProfile" translation="[0, 130]" color="0xA6A6ACFF">
+                    <Font role="font" uri="font:SystemFontFile" size="24"/>
+                </Label>
+                <ButtonGroup id="accountButtons" translation="[0, 200]" minWidth="360"
+                             buttons="[&quot;Switch profile&quot;, &quot;Sign out&quot;]"
+                             textColor="0xF5F5F4FF" focusedTextColor="0x1A1405FF"
+                             focusBitmapUri="pkg:/images/focus_ring.9.png"/>
+            </Group>
+        </Group>
+
+        <!-- Who's watching + PIN -->
+        <Group id="profilesPage" visible="false" translation="[660, 260]">
+            <Label text="Who's watching?" width="600" horizAlign="center" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="64"/>
             </Label>
-            <Label text="1.  Open the IMAXX app on your phone" translation="[0, 110]" color="0xF5F5F4FF">
-                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+            <LabelList id="profileList" translation="[0, 130]" itemSize="[600, 72]" numRows="6"
+                       focusBitmapUri="pkg:/images/focus_ring.9.png"
+                       color="0xF5F5F4FF" focusedColor="0xF2C14EFF"/>
+            <Label id="profilesNote" translation="[0, 130]" width="600" horizAlign="center" wrap="true" color="0xA6A6ACFF">
+                <Font role="font" uri="font:SystemFontFile" size="24"/>
             </Label>
-            <Label text="2.  Go to Account → Sign in on TV" translation="[0, 160]" color="0xF5F5F4FF">
-                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+        </Group>
+        <Group id="pinPage" visible="false" translation="[660, 220]">
+            <Label id="pinTitle" width="600" horizAlign="center" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="40"/>
             </Label>
-            <Label text="3.  Enter this code" translation="[0, 210]" color="0xF5F5F4FF">
-                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
-            </Label>
-            <Label id="tvCode" translation="[0, 290]" color="0xF2C14EFF">
-                <Font role="font" uri="font:BoldSystemFontFile" size="96"/>
-            </Label>
-            <Label text="Placeholder code — waiting for the TV sign-in API." translation="[0, 430]" color="0xA6A6ACFF">
-                <Font role="font" uri="font:SystemFontFile" size="20"/>
+            <PinPad id="pinPad" translation="[160, 90]" pinLength="4" secureMode="true"/>
+            <Label id="pinNote" translation="[0, 600]" width="600" horizAlign="center" color="0xFF5A5AFF">
+                <Font role="font" uri="font:SystemFontFile" size="24"/>
             </Label>
         </Group>
 
@@ -109,8 +151,25 @@
             <ButtonGroup id="dButtons" translation="[0, 560]" minWidth="360"
                          textColor="0xF5F5F4FF" focusedTextColor="0x1A1405FF"
                          focusBitmapUri="pkg:/images/focus_ring.9.png"/>
+            <Label id="dSoon" translation="[0, 500]" color="0xF2C14EFF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="24"/>
+            </Label>
+            <LabelList id="episodes" translation="[1060, 240]" itemSize="[660, 60]" numRows="9" visible="false"
+                       focusBitmapUri="pkg:/images/focus_ring.9.png"
+                       color="0xF5F5F4FF" focusedColor="0xF2C14EFF"/>
         </Group>
 
-        <Video id="player" width="1920" height="1080" visible="false"/>
+        <Video id="player" width="1920" height="1080" visible="false" notificationInterval="1"/>
+
+        <Group id="toast" visible="false" translation="[460, 940]">
+            <Rectangle width="1000" height="72" color="0x1F1F23F2"/>
+            <Label id="toastLabel" width="1000" height="72" horizAlign="center" vertAlign="center" color="0xF5F5F4FF">
+                <Font role="font" uri="font:MediumSystemFontFile" size="24"/>
+            </Label>
+        </Group>
+
+        <Timer id="pollTimer" duration="5"/>
+        <Timer id="beatTimer" duration="60" repeat="true"/>
+        <Timer id="toastTimer" duration="3"/>
     </children>
 </component>

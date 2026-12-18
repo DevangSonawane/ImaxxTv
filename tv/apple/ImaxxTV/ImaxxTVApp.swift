@@ -5,17 +5,26 @@ import SwiftUI
 /// My Space, Account/TV sign-in.
 @main
 struct ImaxxTVApp: App {
+    @ObservedObject private var session = TVSession.shared
+
     var body: some Scene {
         WindowGroup {
-            TabView {
-                HomeView().tabItem { Text("Home") }
-                SearchView().tabItem { Text("Search") }
-                MyListView().tabItem { Text("My Space") }
-                SignInView().tabItem { Text("Account") }
+            Group {
+                if session.stage == .choosingProfile {
+                    ProfilesView()
+                } else {
+                    TabView(selection: $session.tab) {
+                        HomeView().tabItem { Text("Home") }.tag(TVSession.Tab.home)
+                        SearchView().tabItem { Text("Search") }.tag(TVSession.Tab.search)
+                        MyListView().tabItem { Text("My Space") }.tag(TVSession.Tab.mySpace)
+                        AccountView().tabItem { Text("Account") }.tag(TVSession.Tab.account)
+                    }
+                }
             }
             .background(Theme.bg)
             .preferredColorScheme(.dark)
             .tint(Theme.gold)
+            .notice($session.notice)
         }
     }
 }

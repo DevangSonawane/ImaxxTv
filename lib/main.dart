@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'core/auth/session.dart';
+import 'core/auth/token_store.dart';
 import 'core/catalogue/catalogue_repository.dart';
 import 'screens/auth/welcome_screen.dart';
 import 'screens/profiles/pin_sheet.dart';
@@ -20,15 +21,28 @@ Future<void> main() async {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     catalogue.platform = 'tv';
-    session.restore();
-    runApp(const TvApp());
+    TokenStore.tvPlatform = await TvPlatform.name();
+    _watchProfile();
+    runApp(const TvApp(restoreSession: true));
     return;
   }
 
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(AppTheme.overlayStyle);
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  _watchProfile();
   runApp(const ImaxxApp());
+}
+
+/// Drops the last profile's my-list state when another one starts watching.
+void _watchProfile() {
+  var last = session.activeProfile?.id;
+  session.addListener(() {
+    final id = session.activeProfile?.id;
+    if (id == last) return;
+    last = id;
+    catalogue.onProfileChanged();
+  });
 }
 
 final appNavigatorKey = GlobalKey<NavigatorState>();

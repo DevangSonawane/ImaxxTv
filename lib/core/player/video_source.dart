@@ -4,7 +4,7 @@ import '../catalogue/catalogue_repository.dart';
 
 /// Player for a [PlaySource]: signed HLS links from the API (ExoPlayer on
 /// Android / Android TV / Fire TV, AVPlayer on iOS) or a bundled asset.
-/// DRM streams need a different player (docs/platform-parity.md §4).
+/// No DRM at launch: streams are protected by signed, expiring URLs (docs/platform-parity.md §4).
 VideoPlayerController videoControllerFor(PlaySource s) {
   if (!s.isNetwork) return VideoPlayerController.asset(s.source);
   final uri = Uri.parse(s.source);

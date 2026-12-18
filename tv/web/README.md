@@ -30,11 +30,13 @@ tv/web/scripts/package.sh webos   # LG (.ipk)      — needs webOS CLI
 tv/web/scripts/package.sh vidaa   # VIDAA (hosted)
 ```
 
+## Sign-in and playback
+Browsing works signed out. Play needs a sign-in: the Account tab shows a device code that the phone approves
+(Account → Sign in on TV), then "Who's watching" and, for locked profiles, a PIN pad. A desktop browser signs
+in as `vidaa`, because the API only accepts TV platform names. To use another API, set `window.IMAXX_API_BASE`
+before `js/api.js` loads.
+
 ## Not done yet
-- Catalogue: `js/api.js` reads the Catalogue API and falls back to `media/catalog.js` while the API
-  has no published titles. In a desktop browser the API is blocked by CORS (it sends no
-  `Access-Control-Allow-Origin`), so you'll see the bundled catalogue there until the backend allows the TV origins.
-- My Space / My List (`/me/…`) need the TV sign-in first.
-- Player plays bundled MP4s and the API's HLS trailers; main video waits for the playback API (Part 8);
-  DRM still needed (AVPlay on Tizen, Shaka elsewhere).
-- TV sign-in shows a placeholder code until the backend has the TV code endpoints.
+- Run on real Samsung, LG and VIDAA TVs (tested in a desktop browser only).
+- QR code on the sign-in page: waits for a public activate URL from the backend.
+- Browse grid, actor page, search filters. No DRM at launch.

@@ -2,7 +2,7 @@
 
 Same screens as the other TV apps: Home (hero follows focus + rails), Details,
 Player, Search (Roku mini keyboard), My Space, Account / TV sign-in.
-Remote: arrows · OK · Back · ▶‖ on a card plays the trailer straight away.
+Remote: arrows · OK · Back · ▶‖ on a card plays the title straight away.
 
 | File | What |
 |---|---|
@@ -12,7 +12,7 @@ Remote: arrows · OK · Back · ▶‖ on a card plays the trailer straight away
 | `source/catalog.json` | Shared catalogue (copied by `tool/sync_tv_assets.sh`, git-ignored) |
 | `components/MainScene.*` | All pages, focus handling, keys |
 | `components/RailItem.*` | Card used by rails and the search grid |
-| `components/CatalogueTask.*` | One Catalogue API GET in a Task node (home, title page, trailer, search) |
+| `components/CatalogueTask.*` | One API call, or a read/write of the saved sign-in, in a Task node |
 
 **Media is streamed, not bundled.** Roku packages must stay small, so artwork
 and trailers load from `MediaBase()`. In development that's the web TV app's
@@ -31,9 +31,7 @@ open `http://<roku-ip>` and upload the zip. The Roku and your computer must be o
 
 ## Not done yet
 - Not compiled or run yet: no Roku device or BrightScript compiler was available when it was written.
-- Catalogue: reads the Catalogue API (logged out: home, title page, search, HLS trailer) and
-  falls back to the bundled `catalog.json` while the API has no published titles. Not run yet.
-- My Space (`/me/…`: my list, continue watching, history) needs the TV sign-in first.
-- Main video playback waits for the playback API (Part 8); Play opens the trailer. DRM still needed.
-- TV sign-in shows a placeholder code until the backend has the TV code endpoints.
+  That includes sign-in, profiles, PIN, My Space and main-video playback.
+- QR code on the sign-in page: waits for a public activate URL from the backend.
+- Browse grid, actor page. No DRM at launch.
 - Store listing assets (poster art, screenshots) and Roku Pay rules for subscriptions.

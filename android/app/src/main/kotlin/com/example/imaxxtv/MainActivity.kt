@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,9 +18,19 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "isTelevision" -> result.success(isTelevision())
+                    "tvPlatform" -> result.success(tvPlatform())
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    // Platform names the API expects on sign-in. Jio set-top boxes (JioTele OS) are told
+    // apart by the maker name; check this on a real box.
+    private fun tvPlatform(): String = when {
+        packageManager.hasSystemFeature("amazon.hardware.fire_tv") -> "fire_tv"
+        Build.MANUFACTURER.contains("jio", ignoreCase = true) ||
+            Build.BRAND.contains("jio", ignoreCase = true) -> "jio_stb"
+        else -> "android_tv"
     }
 
     private fun isTelevision(): Boolean {

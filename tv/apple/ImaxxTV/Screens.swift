@@ -1,11 +1,25 @@
 import AVKit
 import SwiftUI
 
+/// Play for every screen: signed out → Account tab; anything else the API refuses (such as
+/// `402` for a title the plan doesn't cover) → its message.
+@MainActor
+func openPlayer(
+    _ get: () async throws -> PlayItem?, title: Title, playing: Binding<PlayItem?>, notice: Binding<String?>
+) async {
+    do {
+        if let item = try await get() { playing.wrappedValue = item } else { notice.wrappedValue = "\(title.title) is coming soon to IMAXX TV" }
+    } catch let e as APIError where e.code == "SIGN_IN_REQUIRED" {
+        if TVSession.shared.isSignedIn { TVSession.shared.switchProfile() } else { TVSession.shared.tab = .account }
+    } catch { notice.wrappedValue = error.localizedDescription }
+}
+
 // MARK: - Home
 
 /// Backdrop + info that follow the focused title, then the shared rails.
 struct HomeView: View {
     @ObservedObject private var store = CatalogStore.shared
+    @ObservedObject private var session = TVSession.shared
     @State private var featured: Title
     @State private var playing: PlayItem?
     @State private var notice: String?
@@ -43,9 +57,9 @@ struct HomeView: View {
             }
             .navigationDestination(for: Title.self) { DetailsView(title: $0) { path.append($0) } }
             .fullScreenCover(item: $playing) { PlayerView(item: $0) }
-            .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {}
-            .task {
-                // Swap in the API catalogue once it has published titles.
+            .notice($notice)
+            .task(id: "\(session.profile?.id ?? "")-\(store.watched)") {
+                // Swap in the API catalogue once it has published titles; reload per profile and after watching.
                 await store.loadHome()
                 if store.live, let first = catalog.title(catalog.hero.first ?? "") { featured = first }
             }
@@ -53,11 +67,7 @@ struct HomeView: View {
     }
 
     private func play(_ t: Title) {
-        Task {
-            do {
-                if let item = try await store.playItem(for: t) { playing = item } else { notice = "\(t.title) is coming soon to IMAXX TV" }
-            } catch { notice = error.localizedDescription }
-        }
+        Task { await openPlayer({ try await store.playItem(for: t) }, title: t, playing: $playing, notice: $notice) }
     }
 }
 
@@ -102,7 +112,7 @@ struct HeroInfo: View {
             Text(title.synopsis).font(.system(size: 24)).foregroundStyle(Theme.muted).lineLimit(3)
             HStack(spacing: 24) {
                 if title.canPlay {
-                    GoldButton(label: title.fromApi ? "Play" : "Play Trailer", systemImage: "play.fill", action: onPlay)
+                    GoldButton(label: title.fromApi ? title.playLabel : "Play Trailer", systemImage: "play.fill", action: onPlay)
                 }
                 GoldButton(label: "More Info", systemImage: "info.circle", action: onMore)
             }
@@ -121,6 +131,9 @@ struct DetailsView: View {
     var onOpen: (Title) -> Void = { _ in }
     @ObservedObject private var store = CatalogStore.shared
     @State private var detail: Title?
+    @ObservedObject private var session = TVSession.shared
+    @State private var seasons: [CatalogueAPI.Season] = []
+    @State private var season = 1
     @State private var episodes: [CatalogueAPI.Episode] = []
     @State private var more: [Title] = []
     @State private var error: String?
@@ -142,6 +155,9 @@ struct DetailsView: View {
                         .joined(separator: "   "))
                         .font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.muted)
                     Text(t.genres.joined(separator: " · ")).font(.system(size: 20)).foregroundStyle(Theme.muted)
+                    if t.comingSoon == true {
+                        Text("Coming soon").font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.gold)
+                    }
                     if let error {
                         Text(error).font(.system(size: 22, weight: .semibold)).foregroundStyle(.red)
                     }
@@ -151,12 +167,13 @@ struct DetailsView: View {
                         .font(.system(size: 20)).foregroundStyle(Theme.muted).lineLimit(3)
                     HStack(spacing: 24) {
                         if t.canPlay {
-                            GoldButton(label: t.fromApi ? "Play" : (t.progress > 0 ? "Resume" : "Play Trailer"),
-                                       systemImage: "play.fill") { play(t) }
+                            GoldButton(label: t.playLabel, systemImage: "play.fill") { play(t) }
                         }
-                        // TODO(api): /me/watchlist needs the TV sign-in (code login) first.
+                        if t.fromApi, t.hasTrailer == true {
+                            GoldButton(label: "Trailer", systemImage: "film") { playTrailer(t) }
+                        }
                         GoldButton(label: added ? "In My List" : "My List", systemImage: added ? "checkmark" : "plus") {
-                            added = true
+                            toggleList(t)
                         }
                     }
                     .padding(.top, 20)
@@ -166,43 +183,76 @@ struct DetailsView: View {
                 .padding(.top, 40)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
+                if seasons.count > 1 {
+                    HStack(spacing: 20) {
+                        ForEach(seasons, id: \.seasonNumber) { s in
+                            GoldButton(label: "Season \(s.seasonNumber)", systemImage: s.seasonNumber == season ? "checkmark" : "list.bullet") {
+                                Task { await loadSeason(s.seasonNumber) }
+                            }
+                        }
+                    }
+                    .padding(.leading, Theme.safeX).padding(.top, 60).frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if !episodes.isEmpty {
-                    EpisodeRail(episodes: episodes, title: t) { play(t) }.padding(.top, 80)
+                    EpisodeRail(episodes: episodes, title: t) { e in
+                        play(t, PlayEpisode(id: e.id, label: "S\(season) E\(e.episodeNumber)"))
+                    }
+                    .padding(.top, seasons.count > 1 ? 20 : 80)
                 }
                 RailView(title: "More Like This", items: more, onOpen: onOpen)
                     .padding(.top, episodes.isEmpty ? 100 : 30)
             }
         }
         .fullScreenCover(item: $playing) { PlayerView(item: $0) }
-        .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {}
+        .notice($notice)
+        .task(id: store.watched) { await load() }
         .task {
-            if title.fromApi {
-                do {
-                    let (d, eps) = try await store.detail(title)
-                    detail = d
-                    episodes = eps
-                } catch let e as APIError {
-                    self.error = e.code == "TITLE_NOT_FOUND" ? "This title isn't available." : e.message
-                } catch {}
-            }
             more = await store.similar(title)
         }
     }
 
-    private func play(_ t: Title) {
+    private func play(_ t: Title, _ episode: PlayEpisode? = nil) {
+        Task { await openPlayer({ try await store.playItem(for: t, episode: episode) }, title: t, playing: $playing, notice: $notice) }
+    }
+
+    private func playTrailer(_ t: Title) {
+        Task { await openPlayer({ try await store.trailerItem(for: t) }, title: t, playing: $playing, notice: $notice) }
+    }
+
+    private func toggleList(_ t: Title) {
+        guard t.fromApi else { added.toggle(); return }
+        guard session.profile != nil else { session.tab = .account; return }
         Task {
-            do {
-                if let item = try await store.playItem(for: t) { playing = item } else { notice = "\(t.title) is coming soon to IMAXX TV" }
-            } catch { notice = error.localizedDescription }
+            do { added = try await store.setInList(t, !added) } catch { notice = error.localizedDescription }
         }
+    }
+
+    private func load() async {
+        guard title.fromApi else { return }
+        do {
+            let (d, all) = try await store.detail(title)
+            detail = d
+            seasons = all
+            added = d.inList ?? false
+            error = nil
+            if let n = d.resume?.seasonNumber ?? all.first?.seasonNumber { await loadSeason(n) }
+        } catch let e as APIError {
+            error = e.code == "TITLE_NOT_FOUND" ? "This title isn't available." : e.message
+        } catch {}
+    }
+
+    private func loadSeason(_ n: Int) async {
+        season = n
+        let list = (try? await store.episodes(title, season: n)) ?? []
+        if season == n { episodes = list }
     }
 }
 
-/// Episodes of the first season: thumbnail + "1. Pilot".
+/// Episodes of one season: thumbnail + "1. Pilot".
 struct EpisodeRail: View {
     let episodes: [CatalogueAPI.Episode]
     let title: Title
-    let onPlay: () -> Void
+    let onPlay: (CatalogueAPI.Episode) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -210,7 +260,7 @@ struct EpisodeRail: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: Theme.gap) {
                     ForEach(episodes) { e in
-                        Button(action: onPlay) {
+                        Button { onPlay(e) } label: {
                             ZStack(alignment: .bottomLeading) {
                                 LinearGradient(colors: [Color(hex: title.palette.a), Color(hex: title.palette.b)],
                                                startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -235,28 +285,111 @@ struct EpisodeRail: View {
 
 // MARK: - Player
 
-/// Native tvOS player: Siri Remote / any remote play-pause, scrubbing and Menu/Back work out of the box.
-/// Plays the API's signed HLS links (AVPlayer) or bundled files.
-/// TODO(video): FairPlay DRM for the main video (docs/platform-parity.md §4).
+/// Native tvOS player: remote play-pause, scrubbing, Menu/Back and the audio / subtitle menus
+/// (from the HLS manifest) work out of the box. The coordinator reports progress, keeps the
+/// playback session alive and gets a new link when the signed one expired. No DRM at launch.
 struct PlayerView: UIViewControllerRepresentable {
     let item: PlayItem
 
+    func makeCoordinator() -> Coordinator { Coordinator(item) }
+
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
-        let playerItem = AVPlayerItem(url: item.url)
-        let meta = AVMutableMetadataItem()
-        meta.identifier = .commonIdentifierTitle
-        meta.value = item.label as NSString
-        playerItem.externalMetadata = [meta]
-        vc.player = AVPlayer(playerItem: playerItem)
-        vc.player?.play()
+        vc.player = context.coordinator.player
+        context.coordinator.start(context.coordinator.item, at: Double(item.startAt))
         return vc
     }
 
     func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {}
 
-    static func dismantleUIViewController(_ vc: AVPlayerViewController, coordinator: ()) {
-        vc.player?.pause()
+    static func dismantleUIViewController(_ vc: AVPlayerViewController, coordinator: Coordinator) {
+        coordinator.close()
+    }
+
+    @MainActor
+    final class Coordinator {
+        let player = AVPlayer()
+        private(set) var item: PlayItem
+        private var timeObserver: Any?
+        private var statusObserver: NSKeyValueObservation?
+        private var rateObserver: NSKeyValueObservation?
+        private var beat: Timer?
+        private var reloadedAt = Date.distantPast
+        private var closed = false
+
+        init(_ item: PlayItem) {
+            self.item = item
+            guard item.title != nil else { return }
+            timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 15, preferredTimescale: 1), queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.save() }
+            }
+            rateObserver = player.observe(\.timeControlStatus) { [weak self] p, _ in
+                guard p.timeControlStatus == .paused else { return }
+                Task { @MainActor in self?.save() }
+            }
+            beat = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, !self.closed else { return }
+                    await CatalogStore.shared.heartbeat(self.item)
+                }
+            }
+        }
+
+        func start(_ item: PlayItem, at seconds: Double) {
+            self.item = item
+            let playerItem = AVPlayerItem(url: item.url)
+            let meta = AVMutableMetadataItem()
+            meta.identifier = .commonIdentifierTitle
+            meta.value = item.label as NSString
+            playerItem.externalMetadata = [meta]
+            statusObserver = playerItem.observe(\.status) { [weak self] i, _ in
+                guard i.status == .failed else { return }
+                Task { @MainActor in await self?.reload() }
+            }
+            player.replaceCurrentItem(with: playerItem)
+            if seconds > 0 { player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) }
+            player.play()
+        }
+
+        private var position: (at: Double, of: Double)? {
+            guard let i = player.currentItem, i.status == .readyToPlay else { return nil }
+            return (player.currentTime().seconds, i.duration.seconds)
+        }
+
+        private func save() {
+            guard !closed, let p = position else { return }
+            let item = item
+            Task { await CatalogStore.shared.saveProgress(item, position: p.at, duration: p.of) }
+        }
+
+        /// Signed links expire (`403 STREAM_LINK_EXPIRED`): one new link, at most once a minute.
+        private func reload() async {
+            guard !closed, let t = item.title, Date.now.timeIntervalSince(reloadedAt) > 60 else { return }
+            reloadedAt = .now
+            let old = item
+            let at = player.currentTime().seconds
+            await CatalogStore.shared.endSession(old)
+            guard let next = try? await CatalogStore.shared.playItem(for: t, episode: old.episode) else { return }
+            if closed { await CatalogStore.shared.endSession(next); return }
+            start(next, at: at.isFinite && at > 0 ? at : Double(next.startAt))
+        }
+
+        func close() {
+            let last = position, item = item
+            closed = true
+            beat?.invalidate()
+            rateObserver = nil
+            statusObserver = nil
+            if let timeObserver { player.removeTimeObserver(timeObserver) }
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+            guard item.title != nil else { return }
+            Task {
+                if let last { await CatalogStore.shared.saveProgress(item, position: last.at, duration: last.of) }
+                await CatalogStore.shared.endSession(item)
+                CatalogStore.shared.didWatch()
+            }
+        }
     }
 }
 
@@ -306,68 +439,43 @@ struct SearchView: View {
 
 // MARK: - My Space
 
-/// Bundled list until the API has titles. TODO(api): /me/watchlist, /me/continue-watching
-/// and /me/history need the TV sign-in (code login) + a profile.
+/// Continue watching, my list and history of the profile (`/me/…`); bundled rows until the API has titles.
 struct MyListView: View {
     @ObservedObject private var store = CatalogStore.shared
+    @ObservedObject private var session = TVSession.shared
     @State private var path: [Title] = []
+    @State private var mine: CatalogStore.MySpace?
+
+    private var message: String? {
+        guard store.live else { return nil }
+        guard session.profile != nil else { return "Sign in on the Account tab to see your list and continue watching." }
+        guard let mine else { return nil }
+        return mine.resume.isEmpty && mine.list.isEmpty && mine.history.isEmpty
+            ? "Titles you save or start watching show up here." : nil
+    }
 
     var body: some View {
         let all = store.catalog.all
+        let resume = store.live ? mine?.resume ?? [] : all.filter { $0.progress > 0 }
+        let list = store.live ? mine?.list ?? [] : all.filter { $0.original }
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
-                    if store.live {
-                        Text("Sign in to see your list and continue watching.")
-                            .font(.system(size: 28)).foregroundStyle(Theme.muted).padding(.leading, Theme.safeX)
-                    } else {
-                    RailView(title: "Continue Watching", items: all.filter { $0.progress > 0 }, style: "continue") {
-                        path.append($0)
+                    if let message {
+                        Text(message).font(.system(size: 28)).foregroundStyle(Theme.muted).padding(.leading, Theme.safeX)
                     }
-                    RailView(title: "My List", items: all.filter { $0.original }) { path.append($0) }
-                    }
+                    RailView(title: "Continue Watching", items: resume, style: "continue") { path.append($0) }
+                    RailView(title: "My List", items: list) { path.append($0) }
+                    RailView(title: "Watch History", items: store.live ? mine?.history ?? [] : []) { path.append($0) }
                 }
                 .padding(.vertical, 40)
             }
             .navigationDestination(for: Title.self) { DetailsView(title: $0) { path.append($0) } }
+            .onAppear { Task { await load() } }
         }
     }
-}
 
-// MARK: - Account / TV sign-in
-
-/// TV half of "sign in with your phone". TODO(api): POST /auth/tv/code and poll
-/// until the phone approves it via POST /auth/tv/approve.
-struct SignInView: View {
-    @State private var code = String((0..<6).map { _ in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".randomElement()! })
-
-    var body: some View {
-        HStack(spacing: 80) {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("Sign in with your phone").font(.system(size: 56, weight: .heavy))
-                Text("1.  Open the IMAXX app on your phone").font(.system(size: 30, weight: .bold))
-                Text("2.  Go to Account → Sign in on TV").font(.system(size: 30, weight: .bold))
-                Text("3.  Enter this code").font(.system(size: 30, weight: .bold))
-                HStack(spacing: 16) {
-                    ForEach(Array(code.enumerated()), id: \.offset) { _, ch in
-                        Text(String(ch))
-                            .font(.system(size: 64, weight: .heavy))
-                            .foregroundStyle(Theme.gold)
-                            .frame(width: 96, height: 120)
-                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
-                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.gold, lineWidth: 3))
-                    }
-                }
-                .padding(.top, 20)
-                Text("Placeholder code — waiting for the TV sign-in API.")
-                    .font(.system(size: 20)).foregroundStyle(Theme.muted).padding(.top, 20)
-            }
-            if let logo = Media.image("brand/logo.png") {
-                Image(uiImage: logo).resizable().scaledToFit().frame(width: 420)
-            }
-        }
-        .foregroundStyle(Theme.text)
-        .padding(Theme.safeX)
-        .focusable()  // lets the tab bar hand focus down here
+    private func load() async {
+        mine = store.live && session.profile != nil ? await store.mySpace() : nil
     }
 }

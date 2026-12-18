@@ -127,3 +127,10 @@ struct ArtImage: View {
         }
     }
 }
+
+extension View {
+    /// A short message with an OK button.
+    func notice(_ text: Binding<String?>) -> some View {
+        alert(text.wrappedValue ?? "", isPresented: Binding(get: { text.wrappedValue != nil }, set: { if !$0 { text.wrappedValue = nil } })) {}
+    }
+}

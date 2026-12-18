@@ -31,7 +31,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
   @override
   void initState() {
     super.initState();
+    catalogue.watched.addListener(_load);
     _load();
+  }
+
+  @override
+  void dispose() {
+    catalogue.watched.removeListener(_load);
+    super.dispose();
   }
 
   /// `GET /titles/{slug}` → episodes of the first season and "More like this".

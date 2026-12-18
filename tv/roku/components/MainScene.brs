@@ -1,4 +1,5 @@
 ' IMAXX for Roku — scene logic: catalogue, pages, focus, keys.
+' Sign-in: a device code approved on the phone, then a profile (see "sign-in" below).
 ' Catalogue: the Catalogue API (CatalogueTask, ApiBase() in source/config.brs) once it has
 ' published titles; until then pkg:/source/catalog.json (shared/catalog.json, copied by
 ' tool/sync_tv_assets.sh). Bundled media (art + trailers): MediaBase() from source/config.brs.
@@ -8,13 +9,24 @@ sub init()
     m.tabNames = ["Home", "Search", "My Space", "Account"]
     m.pages = ["homePage", "searchPage", "mylistPage", "accountPage"]
     m.tab = 0
-    m.area = "page"      ' nav | page | details | player
+    m.area = "page"      ' nav | page | details | player | profiles | pin
     m.navIndex = 0
     m.detailsId = invalid
     m.returnFocus = invalid
     m.live = false          ' true once the API catalogue replaced the bundled one
     m.tasks = []            ' running CatalogueTasks (kept alive until they answer)
     m.searchSeq = 0
+    m.session = invalid     ' { accessToken, refreshToken, name } once signed in
+    m.profile = invalid     ' { id, name } once picked; its id goes on every call
+    m.profiles = []
+    m.waiting = []          ' calls waiting for a token refresh
+    m.refreshing = false
+    m.signSeq = 0           ' drops answers for an older device code
+    m.deviceCode = invalid
+    m.space = {}
+    m.playing = invalid     ' the main video on screen: title, episode, session
+    m.playSeq = 0
+    m.reloadedAt = 0
 
     m.backdrop = m.top.findNode("backdrop")
     m.rails = m.top.findNode("rails")
@@ -24,12 +36,20 @@ sub init()
     m.dButtons = m.top.findNode("dButtons")
     m.player = m.top.findNode("player")
     m.navHighlight = m.top.findNode("navHighlight")
+    m.episodes = m.top.findNode("episodes")
+    m.accountButtons = m.top.findNode("accountButtons")
+    m.profileList = m.top.findNode("profileList")
+    m.pinPad = m.top.findNode("pinPad")
+    m.pollTimer = m.top.findNode("pollTimer")
+    m.beatTimer = m.top.findNode("beatTimer")
+    m.toastTimer = m.top.findNode("toastTimer")
+    m.player.SetCertificatesFile("common:/certs/ca-bundle.crt")
+    m.player.InitClientCertificates()
 
     buildTabs()
     buildHome()
     buildMyList()
     updateSearch()
-    m.top.findNode("tvCode").text = placeholderCode()
 
     m.rails.observeField("rowItemFocused", "onHomeFocus")
     m.rails.observeField("rowItemSelected", "onHomeSelect")
@@ -38,19 +58,31 @@ sub init()
     m.searchGrid.observeField("itemSelected", "onSearchSelect")
     m.dButtons.observeField("buttonSelected", "onDetailsButton")
     m.player.observeField("state", "onPlayerState")
+    m.player.observeField("position", "onPlayerPosition")
+    m.episodes.observeField("itemSelected", "onEpisode")
+    m.accountButtons.observeField("buttonSelected", "onAccountButton")
+    m.profileList.observeField("itemSelected", "onProfile")
+    m.pinPad.observeField("pin", "onPin")
+    m.pollTimer.observeField("fire", "onPoll")
+    m.beatTimer.observeField("fire", "onBeat")
+    m.toastTimer.observeField("fire", "hideToast")
 
     showTab(0)
     m.rails.setFocus(true)
 
-    ' Ask the API for the TV home (bundled rows stay if it has no titles or is unreachable).
+    ' The saved sign-in first, then the home (onRegistry).
+    runTask({ kind: "registry", registry: "load" })
+end sub
+
+' The TV home (bundled rows stay if the API has no titles or is unreachable). With a profile
+' it has continue watching, the age limit and the kids home.
+sub loadHome()
     apiGet("home", "/home?page=home&platform=tv", {})
 end sub
 
 ' ---------- Catalogue API ----------
 
-sub apiGet(kind as String, path as String, extra as Object)
-    req = { kind: kind, path: path }
-    req.Append(extra)
+sub runTask(req as Object)
     t = CreateObject("roSGNode", "CatalogueTask")
     t.request = req
     t.observeField("response", "onApi")
@@ -58,8 +90,29 @@ sub apiGet(kind as String, path as String, extra as Object)
     t.control = "RUN"
 end sub
 
+sub apiGet(kind as String, path as String, extra as Object)
+    apiSend(kind, "GET", path, invalid, extra)
+end sub
+
+' [body]: an associative array whose keys are quoted or set with [ ], so their case is kept.
+sub apiSend(kind as String, method as String, path as String, body as Dynamic, extra as Object)
+    req = { kind: kind, method: method, path: path }
+    if body <> invalid then req.body = FormatJson(body)
+    req.Append(extra)
+    addSession(req)
+    runTask(req)
+end sub
+
+sub addSession(req as Object)
+    req.token = ""
+    req.profileId = ""
+    if m.session = invalid or req.open = true then return
+    req.token = m.session.accessToken
+    if m.profile <> invalid then req.profileId = m.profile.id
+end sub
+
 function enc(s as String) as String
-    return CreateObject("roUrlTransfer").Escape(s)
+    return s.EncodeUriComponent()
 end function
 
 sub onApi(msg as Object)
@@ -72,11 +125,78 @@ sub onApi(msg as Object)
         end if
     end for
     if res = invalid then return
+    if not res.ok and handleAuthError(res) then return
+    if res.kind = "registry" then onRegistry(res)
+    if res.kind = "refresh" then onRefreshed(res)
+    if res.kind = "code" then onDeviceCode(res)
+    if res.kind = "poll" then onPolled(res)
+    if res.kind = "me" then onMe(res)
+    if res.kind = "profiles" then onProfiles(res)
+    if res.kind = "profile" then onProfileOpened(res)
+    if res.kind = "unlock" then onUnlocked(res)
+    if res.kind = "space" then onSpace(res)
+    if res.kind = "mylist" then onListChanged(res)
+    if res.kind = "episodes" then onEpisodes(res)
+    if res.kind = "play" then onPlay(res)
+    if res.kind = "watched" then onWatched(res)
     if res.kind = "home" then onApiHome(res)
     if res.kind = "browse" then onApiBrowse(res)
     if res.kind = "title" then onApiTitle(res)
     if res.kind = "trailer" then onApiTrailer(res)
     if res.kind = "search" then onApiSearch(res)
+end sub
+
+' Expired token: one refresh, then every waiting call goes again (refresh tokens are
+' single-use). Dead sign-in: signed out. Locked profile: back to the profiles.
+' True when the answer needs no further handling.
+function handleAuthError(res as Object) as Boolean
+    req = res.request
+    if req.token = invalid or req.token = "" then return false
+    code = res.error.code
+    if res.status = 401 and code = "TOKEN_EXPIRED" and req.retried <> true
+        m.waiting.Push(req)
+        if not m.refreshing
+            m.refreshing = true
+            apiSend("refresh", "POST", "/auth/refresh", { "refreshToken": m.session.refreshToken }, { open: true })
+        end if
+        return true
+    end if
+    dead = { UNAUTHORIZED: true, INVALID_TOKEN: true, SESSION_REVOKED: true, REFRESH_TOKEN_EXPIRED: true, INVALID_REFRESH_TOKEN: true, TOKEN_EXPIRED: true }
+    if res.status = 401 and dead[code] = true
+        if m.session <> invalid and m.session.accessToken = req.token then forgetSession("You were signed out. Please sign in again.")
+        return true
+    end if
+    if code = "PROFILE_LOCKED" and Left(req.path, 9) <> "/profiles"
+        if m.profile <> invalid
+            m.profile = invalid
+            if m.area = "player" then closePlayer()
+            openProfiles()
+            toast("This profile is locked. Enter its PIN again.")
+        end if
+        return true
+    end if
+    return false
+end function
+
+sub onRefreshed(res as Object)
+    m.refreshing = false
+    calls = m.waiting
+    m.waiting = []
+    if m.session = invalid then return
+    if res.ok
+        m.session.accessToken = res.data.accessToken
+        if res.data.refreshToken <> invalid then m.session.refreshToken = res.data.refreshToken
+        saveSession()
+        for each req in calls
+            req.retried = true
+            addSession(req)
+            runTask(req)
+        end for
+    else if res.status <> 0 and res.status < 500
+        forgetSession("You were signed out. Please sign in again.")
+    else
+        toast(res.error.message)
+    end if
 end sub
 
 ' API title card → the bundled catalogue's title shape.
@@ -110,8 +230,17 @@ function fromCard(c as Object) as Object
     if t.landscapeArt = invalid then t.landscapeArt = c.bannerUrl
     t.progress = 0
     if c.resume <> invalid and c.resume.progressPercent <> invalid then t.progress = c.resume.progressPercent / 100
+    t.resume = c.resume
+    t.comingSoon = isFuture(c.publishAt)
     m.catalog.titles[c.id] = t
     return t
+end function
+
+function isFuture(iso as Dynamic) as Boolean
+    if iso = invalid then return false
+    d = CreateObject("roDateTime")
+    d.FromISO8601String(iso)
+    return d.AsSeconds() > CreateObject("roDateTime").AsSeconds()
 end function
 
 function railStyle(r as Object) as String
@@ -196,6 +325,19 @@ sub onApiTitle(res as Object)
         if d.originalLanguage <> invalid then t.language = d.originalLanguage.name
         t.hasTrailer = (d.hasTrailer = true)
         if d.bannerUrl <> invalid then t.landscapeArt = d.bannerUrl
+        if d.isComingSoon <> invalid then t.comingSoon = d.isComingSoon
+        if d.viewer <> invalid
+            t.inList = (d.viewer.inWatchlist = true)
+            t.resume = d.viewer.resume
+        end if
+        if t.type = "show" and d.seasons <> invalid
+            t.episodes = {}
+            t.seasonNumbers = []
+            for each sn in d.seasons
+                t.seasonNumbers.Push(sn.seasonNumber)
+                apiGet("episodes", "/titles/" + enc(t.slug) + "/seasons/" + sn.seasonNumber.ToStr() + "/episodes", { id: t.id, season: sn.seasonNumber })
+            end for
+        end if
         if t.type = "show"
             n = 0
             if d.seasons <> invalid then n = d.seasons.Count()
@@ -219,12 +361,12 @@ end sub
 
 sub onApiTrailer(res as Object)
     t = title(res.request.id)
-    if t = invalid then return
+    if t = invalid or res.request.seq <> m.playSeq then return
     if not res.ok or res.data.hlsUrl = invalid
-        if m.area = "details" then m.top.findNode("dCast").text = t.title + " is coming soon to IMAXX TV"
+        toast(t.title + " is coming soon to IMAXX TV")
         return
     end if
-    startPlayer(res.data.hlsUrl, t.title + " · Trailer", "hls")
+    startPlayer(res.data.hlsUrl, t.title + " · Trailer", "hls", 0)
 end sub
 
 sub onApiSearch(res as Object)
@@ -320,9 +462,19 @@ sub buildHome()
 end sub
 
 sub buildMyList()
+    note = m.top.findNode("mylistNote")
     if m.live
-        ' TODO(api): /me/watchlist, /me/continue-watching, /me/history need the TV sign-in + a profile.
-        fillRows(m.mylistRails, [])
+        rows = []
+        addRow(rows, "Continue Watching", "continue", m.space.resume)
+        addRow(rows, "My List", "poster", m.space.list)
+        addRow(rows, "Watch History", "poster", m.space.history)
+        note.text = ""
+        if m.profile = invalid
+            note.text = "Sign in on the Account tab to see your list and continue watching."
+        else if rows.Count() = 0
+            note.text = "Titles you save or start watching show up here."
+        end if
+        fillRows(m.mylistRails, rows)
         return
     end if
     cont = []
@@ -332,22 +484,310 @@ sub buildMyList()
         if t.progress > 0 then cont.Push(id)
         if t.original = true then mine.Push(id)
     end for
-    ' TODO(api): profile list + watch history from the backend.
     fillRows(m.mylistRails, [
         { title: "Continue Watching", style: "continue", items: cont },
         { title: "My List", style: "poster", items: mine }
     ])
 end sub
 
-function placeholderCode() as String
-    ' TODO(api): POST /auth/tv/code and poll until the phone approves it (/auth/tv/approve).
-    chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    code = ""
-    for i = 1 to 6
-        code = code + Mid(chars, Rnd(Len(chars)), 1) + " "
-    end for
-    return code
+sub addRow(rows as Object, name as String, style as String, ids as Dynamic)
+    if ids = invalid or ids.Count() = 0 then return
+    rows.Push({ title: name, style: style, items: ids })
+end sub
+
+' Continue watching, my list and history of the profile.
+sub loadSpace()
+    if m.profile = invalid or not m.live then return
+    apiGet("space", "/me/continue-watching?limit=20", { part: "resume" })
+    apiGet("space", "/me/watchlist?limit=40", { part: "list" })
+    apiGet("space", "/me/history?limit=40", { part: "history" })
+end sub
+
+sub onSpace(res as Object)
+    if not res.ok then return
+    list = res.data
+    if type(list) = "roAssociativeArray" then list = list.items
+    ids = []
+    if list <> invalid
+        for each c in list
+            ids.Push(fromCard(c).id)
+        end for
+    end if
+    m.space[res.request.part] = ids
+    buildMyList()
+end sub
+
+' ---------- sign-in ----------
+
+sub onRegistry(res as Object)
+    if res.request.registry <> "load" then return
+    if res.data <> "" then m.session = ParseJson(res.data)
+    if m.session = invalid
+        loadHome()
+    else
+        openProfiles()
+    end if
+end sub
+
+sub saveSession()
+    value = ""
+    if m.session <> invalid
+        value = FormatJson({ "accessToken": m.session.accessToken, "refreshToken": m.session.refreshToken, "name": m.session.name })
+    end if
+    runTask({ kind: "registry", registry: "save", value: value })
+end sub
+
+sub forgetSession(message as String)
+    if m.area = "player" then closePlayer()
+    if m.area = "details" then closeDetails()
+    m.session = invalid
+    m.profile = invalid
+    m.space = {}
+    saveSession()
+    closeOverlays()
+    showTab(0)
+    focusPage()
+    loadHome()
+    if message <> "" then toast(message)
+end sub
+
+' Account tab: the device code, or who is signed in.
+sub showAccount()
+    signedIn = (m.session <> invalid)
+    m.top.findNode("signInGroup").visible = not signedIn
+    m.top.findNode("signedInGroup").visible = signedIn
+    if signedIn
+        m.top.findNode("accountName").text = "Signed in as " + m.session.name
+        watching = ""
+        if m.profile <> invalid then watching = "Watching as " + m.profile.name
+        m.top.findNode("accountProfile").text = watching
+    else
+        startSignIn()
+    end if
+end sub
+
+sub startSignIn()
+    stopSignIn()
+    m.top.findNode("tvCode").text = ". . ."
+    device = { "deviceId": CreateObject("roDeviceInfo").GetChannelClientId(), "platform": "roku", "deviceName": "Roku", "appVersion": "1.0.0" }
+    apiSend("code", "POST", "/auth/device/code", { "device": device }, { open: true, seq: m.signSeq })
+end sub
+
+sub stopSignIn()
+    m.signSeq = m.signSeq + 1
+    m.deviceCode = invalid
+    m.pollTimer.control = "stop"
+end sub
+
+sub onDeviceCode(res as Object)
+    if res.request.seq <> m.signSeq then return
+    if not res.ok
+        m.top.findNode("tvCode").text = "- - -"
+        m.top.findNode("signInNote").text = res.error.message + " Press OK to try again."
+        return
+    end if
+    m.deviceCode = res.data.deviceCode
+    m.codeUntil = CreateObject("roDateTime").AsSeconds() + res.data.expiresIn
+    m.pollEvery = res.data.interval
+    m.top.findNode("tvCode").text = res.data.userCode
+    ' The activate page still points at localhost on the backend: show it once it is public.
+    note = "Press OK for a new code."
+    url = res.data.verificationUrl
+    if url <> invalid and Instr(1, url, "localhost") = 0 then note = "Or go to " + url + "   ·   " + note
+    m.top.findNode("signInNote").text = note
+    pollIn(m.pollEvery)
+end sub
+
+sub pollIn(seconds as Integer)
+    m.pollTimer.control = "stop"
+    m.pollTimer.duration = seconds
+    m.pollTimer.control = "start"
+end sub
+
+sub onPoll()
+    if m.deviceCode = invalid then return
+    if CreateObject("roDateTime").AsSeconds() > m.codeUntil
+        startSignIn()
+        return
+    end if
+    apiSend("poll", "POST", "/auth/device/token", { "deviceCode": m.deviceCode }, { open: true, seq: m.signSeq })
+end sub
+
+sub onPolled(res as Object)
+    if res.request.seq <> m.signSeq then return
+    if not res.ok
+        if res.status = 429
+            pollIn(m.pollEvery * 2)
+        else if res.status = 0 or res.status >= 500
+            pollIn(m.pollEvery)
+        else
+            m.top.findNode("signInNote").text = res.error.message + " Press OK to try again."
+        end if
+        return
+    end if
+    if res.data.status = "expired"
+        startSignIn()
+        return
+    else if res.data.status <> "approved"
+        pollIn(m.pollEvery)
+        return
+    end if
+
+    ' The tokens sit next to `status`, or in a nested object.
+    login = res.data
+    if login.accessToken = invalid
+        for each key in res.data
+            part = res.data[key]
+            if type(part) = "roAssociativeArray"
+                if part.accessToken <> invalid then login = part
+            end if
+        end for
+    end if
+    if login.accessToken = invalid
+        m.top.findNode("signInNote").text = "Sign-in failed. Press OK to try again."
+        return
+    end if
+    stopSignIn()
+    user = login.user
+    if user = invalid then user = res.data.user
+    m.session = { accessToken: login.accessToken, refreshToken: login.refreshToken, name: userName(user) }
+    saveSession()
+    if user = invalid then apiGet("me", "/me", {})
+    openProfiles()
+end sub
+
+function userName(user as Dynamic) as String
+    if user <> invalid
+        if user.name <> invalid then return user.name
+        if user.email <> invalid then return user.email
+        if user.phone <> invalid then return user.phone
+    end if
+    return "you"
 end function
+
+sub onMe(res as Object)
+    if not res.ok or m.session = invalid then return
+    m.session.name = userName(res.data)
+    saveSession()
+end sub
+
+sub onAccountButton()
+    if m.accountButtons.buttonSelected = 0
+        openProfiles()
+    else
+        apiSend("logout", "POST", "/auth/logout", invalid, {})
+        forgetSession("")
+    end if
+end sub
+
+' ---------- who's watching + PIN (profiles are created and edited on the phone) ----------
+
+sub openProfiles()
+    closeOverlays()
+    m.area = "profiles"
+    m.top.findNode(m.pages[m.tab]).visible = false
+    m.top.findNode("detailsPage").visible = false
+    m.top.findNode("nav").visible = false
+    m.backdrop.visible = false
+    m.profileList.content = CreateObject("roSGNode", "ContentNode")
+    m.top.findNode("profilesNote").text = "Loading…"
+    m.top.findNode("profilesPage").visible = true
+    m.top.setFocus(true)
+    apiGet("profiles", "/profiles", {})
+end sub
+
+sub onProfiles(res as Object)
+    if m.area <> "profiles" then return
+    if not res.ok
+        m.top.findNode("profilesNote").text = res.error.message + " Press OK to try again."
+        return
+    end if
+    m.top.findNode("profilesNote").text = ""
+    m.profiles = res.data.profiles
+    root = CreateObject("roSGNode", "ContentNode")
+    for each p in m.profiles
+        item = root.CreateChild("ContentNode")
+        item.title = p.name
+        if p.isKids = true then item.title = item.title + "   ·   Kids"
+        if p.requiresPin = true then item.title = item.title + "   ·   PIN"
+    end for
+    m.profileList.content = root
+    m.profileList.setFocus(true)
+end sub
+
+sub onProfile()
+    p = m.profiles[m.profileList.itemSelected]
+    if p = invalid then return
+    m.picked = p
+    if p.requiresPin = true then openPin() else openProfile()
+end sub
+
+sub openProfile()
+    apiGet("profile", "/profiles/" + enc(m.picked.id), {})
+end sub
+
+sub onProfileOpened(res as Object)
+    if m.area <> "profiles" and m.area <> "pin" then return
+    if not res.ok
+        if res.error.code = "PROFILE_LOCKED" then openPin() else toast(res.error.message)
+        return
+    end if
+    m.profile = { id: res.data.id, name: res.data.name }
+    m.space = {}
+    closeOverlays()
+    showTab(0)
+    focusPage()
+    loadHome()
+end sub
+
+sub openPin()
+    m.area = "pin"
+    m.top.findNode("profilesPage").visible = false
+    m.top.findNode("pinTitle").text = "Enter the PIN for " + m.picked.name
+    m.top.findNode("pinNote").text = ""
+    m.pinPad.pin = ""
+    m.top.findNode("pinPage").visible = true
+    m.pinPad.setFocus(true)
+end sub
+
+sub onPin()
+    if m.area <> "pin" or Len(m.pinPad.pin) < 4 then return
+    apiSend("unlock", "POST", "/profiles/" + enc(m.picked.id) + "/verify-pin", { "pin": m.pinPad.pin }, {})
+end sub
+
+sub onUnlocked(res as Object)
+    if m.area <> "pin" then return
+    if res.ok
+        openProfile()
+        return
+    end if
+    note = res.error.message
+    if res.error.code = "PIN_INVALID"
+        note = "Wrong PIN."
+        if res.error.details <> invalid and res.error.details.attemptsLeft <> invalid
+            note = note + " Tries left: " + res.error.details.attemptsLeft.ToStr()
+        end if
+    end if
+    m.top.findNode("pinNote").text = note
+    m.pinPad.pin = ""
+end sub
+
+sub closeOverlays()
+    m.top.findNode("profilesPage").visible = false
+    m.top.findNode("pinPage").visible = false
+    m.top.findNode("nav").visible = true
+end sub
+
+sub toast(message as String)
+    m.top.findNode("toastLabel").text = message
+    m.top.findNode("toast").visible = true
+    m.toastTimer.control = "stop"
+    m.toastTimer.control = "start"
+end sub
+
+sub hideToast()
+    m.top.findNode("toast").visible = false
+end sub
 
 ' ---------- navigation ----------
 
@@ -396,6 +836,8 @@ sub showTab(i as Integer)
         m.top.findNode(m.pages[p]).visible = (p = i)
     end for
     m.backdrop.visible = (i = 0)
+    if i = 2 then loadSpace()
+    if i = 3 then showAccount() else stopSignIn()
     paintTabs()
 end sub
 
@@ -404,7 +846,9 @@ sub focusPage()
     if m.tab = 0 then m.rails.setFocus(true)
     if m.tab = 1 then m.keyboard.setFocus(true)
     if m.tab = 2 then m.mylistRails.setFocus(true)
-    if m.tab = 3 then m.top.setFocus(true)
+    if m.tab = 3
+        if m.session <> invalid then m.accountButtons.setFocus(true) else m.top.setFocus(true)
+    end if
     paintTabs()
 end sub
 
@@ -434,20 +878,20 @@ sub showHero(t as Object)
 end sub
 
 function focusedId(list as Object) as Dynamic
-    pos = list.rowItemFocused
-    if pos = invalid or list.content = invalid then return invalid
-    row = list.content.getChild(pos[0])
+    at = list.rowItemFocused
+    if at = invalid or list.content = invalid then return invalid
+    row = list.content.getChild(at[0])
     if row = invalid then return invalid
-    item = row.getChild(pos[1])
+    item = row.getChild(at[1])
     if item = invalid then return invalid
     return item.titleId
 end function
 
 function selectedId(list as Object) as Dynamic
-    pos = list.rowItemSelected
-    row = list.content.getChild(pos[0])
+    at = list.rowItemSelected
+    row = list.content.getChild(at[0])
     if row = invalid then return invalid
-    item = row.getChild(pos[1])
+    item = row.getChild(at[1])
     if item = invalid then return invalid
     return item.titleId
 end function
@@ -552,9 +996,9 @@ sub fillDetails(t as Object)
 
     buttons = []
     m.detailButtons = []
-    if t.trailer <> invalid or t.fromApi = true
+    if t.trailer <> invalid or (t.fromApi = true and t.comingSoon <> true)
         if t.fromApi = true
-            buttons.Push("Play")
+            buttons.Push(playLabel(t))
         else if t.progress > 0
             buttons.Push("Resume")
         else
@@ -562,10 +1006,69 @@ sub fillDetails(t as Object)
         end if
         m.detailButtons.Push("play")
     end if
-    buttons.Push("My List")
+    if t.fromApi = true and t.hasTrailer = true
+        buttons.Push("Trailer")
+        m.detailButtons.Push("trailer")
+    end if
+    if t.inList = true then buttons.Push("In My List") else buttons.Push("My List")
     m.detailButtons.Push("mylist")
+    soon = ""
+    if t.comingSoon = true then soon = "Coming soon"
+    m.top.findNode("dSoon").text = soon
     ' Only reset the buttons when they change, so focus isn't lost on refresh.
     if not sameList(m.dButtons.buttons, buttons) then m.dButtons.buttons = buttons
+    fillEpisodes(t)
+end sub
+
+' "Resume S1 E3" / "Resume" / "Play"
+function playLabel(t as Object) as String
+    label = "Play"
+    if t.resume = invalid then return label
+    if t.resume.positionSeconds <> invalid and t.resume.positionSeconds > 0 then label = "Resume"
+    if t.resume.episodeNumber <> invalid then label = label + " " + episodeLabel(t.resume.seasonNumber, t.resume.episodeNumber)
+    return label
+end function
+
+function episodeLabel(season as Dynamic, number as Dynamic) as String
+    return "S" + season.ToStr() + " E" + number.ToStr()
+end function
+
+sub onEpisodes(res as Object)
+    t = title(res.request.id)
+    if t = invalid or not res.ok then return
+    t.episodes[res.request.season.ToStr()] = res.data.episodes
+    if m.area = "details" and m.detailsId = t.id then fillEpisodes(t)
+end sub
+
+' Every season's episodes in one list, right of the title (→ from the buttons).
+sub fillEpisodes(t as Object)
+    root = CreateObject("roSGNode", "ContentNode")
+    m.episodeRefs = []
+    if t.seasonNumbers <> invalid
+        for each n in t.seasonNumbers
+            list = t.episodes[n.ToStr()]
+            if list <> invalid
+                for each e in list
+                    label = episodeLabel(n, e.episodeNumber)
+                    item = root.CreateChild("ContentNode")
+                    item.title = label + "   " + e.title
+                    if e.isFree = true then item.title = item.title + "   ·   Free"
+                    m.episodeRefs.Push({ id: e.id, label: label })
+                end for
+            end if
+        end for
+    end if
+    ' Same count = same episodes: keep the list's focus.
+    if m.episodes.content = invalid or m.episodes.content.getChildCount() <> root.getChildCount() or m.episodesOf <> t.id
+        m.episodes.content = root
+        m.episodesOf = t.id
+    end if
+    m.episodes.visible = (m.episodeRefs.Count() > 0)
+end sub
+
+sub onEpisode()
+    e = m.episodeRefs[m.episodes.itemSelected]
+    if e <> invalid then playEpisode(title(m.detailsId), e)
 end sub
 
 sub closeDetails()
@@ -580,32 +1083,131 @@ end sub
 sub onDetailsButton()
     action = m.detailButtons[m.dButtons.buttonSelected]
     if action = "play" then play(title(m.detailsId))
-    if action = "mylist"
-        ' TODO(api): save to the profile's list.
+    if action = "trailer" then playTrailer(title(m.detailsId))
+    if action = "mylist" then toggleList(title(m.detailsId))
+end sub
+
+sub toggleList(t as Object)
+    if t.fromApi <> true
         m.dButtons.buttons = ["In My List"]
+        return
     end if
+    if m.profile = invalid
+        needSignIn()
+        return
+    end if
+    method = "PUT"
+    if t.inList = true then method = "DELETE"
+    apiSend("mylist", method, "/me/watchlist/" + enc(t.id), invalid, { id: t.id })
+end sub
+
+sub onListChanged(res as Object)
+    t = title(res.request.id)
+    if t = invalid then return
+    if not res.ok
+        toast(res.error.message)
+        return
+    end if
+    t.inList = (res.request.method = "PUT")
+    if m.area = "details" and m.detailsId = t.id then fillDetails(t)
+end sub
+
+' Playing needs a login, even for free titles.
+sub needSignIn()
+    if m.session <> invalid
+        openProfiles()
+        return
+    end if
+    if m.area = "details" then closeDetails()
+    showTab(3)
+    focusPage()
+    toast("Sign in to watch")
 end sub
 
 ' ---------- player ----------
 
-' Bundled MP4 trailers, or the API's signed HLS trailer link. The main video needs the
-' playback API (Part 8). TODO(video): PlayReady/Widevine DRM (docs/platform-parity.md §4).
-sub play(t as Object)
+' Main videos and trailers from the API are signed HLS; the Roku player has the audio and
+' subtitle menus (* key) from the manifest. Bundled titles play an MP4 trailer. No DRM at launch.
+sub play(t as Dynamic)
     if t = invalid then return
-    if t.fromApi = true
-        apiGet("trailer", "/titles/" + enc(t.id) + "/trailer", { id: t.id })
+    if t.fromApi <> true
+        if t.trailer <> invalid then startPlayer(mediaUrl(t.trailer), t.title, "mp4", 0)
         return
     end if
-    if t.trailer = invalid then return
-    startPlayer(mediaUrl(t.trailer), t.title, "mp4")
+    if t.comingSoon = true
+        toast(t.title + " is coming soon to IMAXX TV")
+        return
+    end if
+    if t.type = "show"
+        ' The episode to resume, else the first; the title page loads both.
+        if t.resume <> invalid and t.resume.episodeId <> invalid
+            playEpisode(t, { id: t.resume.episodeId, label: episodeLabel(t.resume.seasonNumber, t.resume.episodeNumber) })
+        else if m.area = "details" and m.episodeRefs <> invalid and m.episodeRefs.Count() > 0
+            playEpisode(t, m.episodeRefs[0])
+        else if m.area <> "details"
+            openDetails(t.id, m.rails)
+        end if
+        return
+    end if
+    playEpisode(t, invalid)
 end sub
 
-sub startPlayer(url as String, label as String, format as String)
-    m.playReturnArea = m.area
+' [episode] = { id, label }; invalid for a movie.
+sub playEpisode(t as Object, episode as Dynamic)
+    if m.profile = invalid
+        needSignIn()
+        return
+    end if
+    requestPlay({ id: t.id, episode: episode, at: 0 })
+end sub
+
+sub requestPlay(what as Object)
+    path = "/titles/" + enc(what.id) + "/play"
+    if what.episode <> invalid then path = "/episodes/" + enc(what.episode.id) + "/play"
+    m.playSeq = m.playSeq + 1
+    apiGet("play", path, { what: what, seq: m.playSeq })
+end sub
+
+sub playTrailer(t as Object)
+    m.playSeq = m.playSeq + 1
+    apiGet("trailer", "/titles/" + enc(t.id) + "/trailer", { id: t.id, seq: m.playSeq })
+end sub
+
+sub onPlay(res as Object)
+    what = res.request.what
+    if not res.ok
+        ' 402: the API's paywall message.
+        if res.request.seq = m.playSeq
+            toast(res.error.message)
+            if m.area = "player" then closePlayer()
+        end if
+        return
+    end if
+    d = res.data
+    sid = d.sessionId
+    if sid = invalid and d.session <> invalid then sid = d.session.id
+    if res.request.seq <> m.playSeq
+        endSession(sid)     ' the viewer moved on meanwhile
+        return
+    end if
+    at = what.at
+    if at = 0 and d.resume <> invalid and d.resume.positionSeconds <> invalid then at = d.resume.positionSeconds
+    t = title(what.id)
+    label = t.title
+    if what.episode <> invalid then label = label + " · " + what.episode.label
+    startPlayer(d.stream.hlsUrl, label, "hls", at)
+    m.playing = { id: what.id, episode: what.episode, sessionId: sid, savedAt: 0, lastAt: at }
+    m.beatTimer.control = "start"
+end sub
+
+sub startPlayer(url as String, label as String, format as String, startAt as Integer)
+    if m.area <> "player" then m.playReturnArea = m.area
+    m.playing = invalid
     c = CreateObject("roSGNode", "ContentNode")
     c.url = url
     c.title = label
     c.streamFormat = format
+    if startAt > 0 then c.playStart = startAt
     m.player.content = c
     m.player.visible = true
     m.player.control = "play"
@@ -614,6 +1216,13 @@ sub startPlayer(url as String, label as String, format as String)
 end sub
 
 sub closePlayer()
+    m.playSeq = m.playSeq + 1
+    if m.playing <> invalid
+        saveProgress("watched")
+        endSession(m.playing.sessionId)
+        m.playing = invalid
+    end if
+    m.beatTimer.control = "stop"
     m.player.control = "stop"
     m.player.visible = false
     m.area = m.playReturnArea
@@ -624,8 +1233,62 @@ sub closePlayer()
     end if
 end sub
 
+' Every ~15 s while playing, and on pause and exit.
+sub saveProgress(kind as String)
+    if m.playing = invalid then return
+    length = Int(m.player.duration)
+    if length <= 0 then return
+    m.playing.savedAt = m.playing.lastAt
+    body = { "titleId": m.playing.id, "positionSeconds": Int(m.playing.lastAt), "durationSeconds": length }
+    if m.playing.episode <> invalid then body["episodeId"] = m.playing.episode.id
+    apiSend(kind, "PUT", "/me/progress", body, { id: m.playing.id })
+end sub
+
+sub endSession(sid as Dynamic)
+    if sid <> invalid then apiSend("end", "DELETE", "/playback/sessions/" + enc(sid), invalid, {})
+end sub
+
+' Keeps the playback session alive (every 60 s).
+sub onBeat()
+    if m.playing <> invalid and m.playing.sessionId <> invalid
+        apiSend("beat", "POST", "/playback/sessions/" + enc(m.playing.sessionId) + "/heartbeat", invalid, {})
+    end if
+end sub
+
+' The position is saved: refresh Resume on the title page, or the home's continue watching.
+sub onWatched(res as Object)
+    t = title(res.request.id)
+    if m.area = "details" and t <> invalid and m.detailsId = t.id
+        apiGet("title", "/titles/" + enc(t.slug), { id: t.id })
+    else if m.area = "page" and m.tab = 0
+        loadHome()
+    end if
+end sub
+
+sub onPlayerPosition()
+    if m.playing = invalid or m.player.position <= 0 then return
+    m.playing.lastAt = m.player.position
+    if Abs(m.playing.lastAt - m.playing.savedAt) >= 15 then saveProgress("progress")
+end sub
+
 sub onPlayerState()
-    if m.player.state = "finished" or m.player.state = "error" then closePlayer()
+    state = m.player.state
+    if state = "paused" then saveProgress("progress")
+    if state = "finished" then closePlayer()
+    if state = "error"
+        ' Signed links expire: ask for one new link, at most once a minute.
+        clock = CreateObject("roDateTime").AsSeconds()
+        if m.playing <> invalid and clock - m.reloadedAt > 60
+            m.reloadedAt = clock
+            old = m.playing
+            m.playing = invalid
+            endSession(old.sessionId)
+            requestPlay({ id: old.id, episode: old.episode, at: Int(old.lastAt) })
+        else
+            closePlayer()
+            toast("This video could not be played.")
+        end if
+    end if
 end sub
 
 ' ---------- keys (only keys the focused node didn't handle reach here) ----------
@@ -634,39 +1297,83 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     if not press then return false
 
     if m.area = "player"
-        if key = "back" then closePlayer() : return true
+        if key = "back"
+            closePlayer()
+            return true
+        end if
         return false
     end if
 
+    if m.area = "pin"
+        if key = "back" then openProfiles()
+        return true
+    end if
+
+    if m.area = "profiles"
+        if key = "OK" and m.profileList.content.getChildCount() = 0
+            openProfiles()
+            return true
+        end if
+        if key = "back" and m.profile <> invalid
+            closeOverlays()
+            showTab(0)
+            focusPage()
+            return true
+        end if
+        return key <> "back"    ' back without a profile leaves the channel
+    end if
+
     if m.area = "details"
-        if key = "back" then closeDetails() : return true
+        if key = "back"
+            m.playSeq = m.playSeq + 1
+            closeDetails()
+            return true
+        end if
+        if key = "right" and m.episodes.visible and not m.episodes.hasFocus()
+            m.episodes.setFocus(true)
+            return true
+        end if
+        if key = "left" and m.episodes.hasFocus()
+            m.dButtons.setFocus(true)
+            return true
+        end if
         return false
     end if
 
     if m.area = "nav"
         if key = "left" and m.navIndex > 0
-            m.navIndex = m.navIndex - 1 : showTab(m.navIndex) : paintTabs() : return true
+            m.navIndex = m.navIndex - 1
+            showTab(m.navIndex)
         else if key = "right" and m.navIndex < m.tabNames.Count() - 1
-            m.navIndex = m.navIndex + 1 : showTab(m.navIndex) : paintTabs() : return true
+            m.navIndex = m.navIndex + 1
+            showTab(m.navIndex)
         else if key = "down" or key = "OK"
-            focusPage() : return true
+            focusPage()
         else if key = "back"
-            if m.tab <> 0 then showTab(0) : m.navIndex = 0 : paintTabs() : return true
-            return false   ' exits the channel
+            if m.tab = 0 then return false   ' exits the channel
+            m.navIndex = 0
+            showTab(0)
         end if
         return true
     end if
 
     ' page
     if key = "play" and m.tab = 0
-        play(title(focusedId(m.rails)))
+        id = focusedId(m.rails)
+        if id <> invalid then play(title(id))
+        return true
+    end if
+    if key = "OK" and m.tab = 3 and m.session = invalid
+        startSignIn()
         return true
     end if
     if key = "right" and m.tab = 1 and m.keyboard.isInFocusChain()
-        m.searchGrid.setFocus(true) : return true
+        m.searchGrid.setFocus(true)
+        return true
     end if
     if key = "left" and m.tab = 1 and m.searchGrid.hasFocus()
-        m.keyboard.setFocus(true) : return true
+        m.keyboard.setFocus(true)
+        return true
     end if
     if key = "up" or key = "back"
         focusNav()

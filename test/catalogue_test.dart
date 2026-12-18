@@ -394,4 +394,80 @@ void main() {
     expect(TitleView(media: soon).isComingSoon, isTrue);
     expect(TitleView(media: soon).playLabel, startsWith('Coming '));
   });
+
+  Map<String, dynamic> play(String session, {int? at}) => {
+    'sessionId': session,
+    'stream': {'hlsUrl': 'https://cdn.example/$session/master.m3u8', 'maxQuality': '480p'},
+    'resume': at == null ? null : {'positionSeconds': at},
+    'subtitles': [
+      {'languageCode': 'hi', 'label': 'Hindi', 'url': 'https://cdn.example/hi.vtt'},
+    ],
+  };
+
+  test('Play opens the main video at the resume point, then beats and closes the session', () async {
+    routes['GET /titles/m1/play'] = (_) => _ok(play('s1', at: 125));
+    routes['POST /playback/sessions/s1/heartbeat'] = (_) => _ok({});
+    routes['DELETE /playback/sessions/s1'] = (_) => _ok({});
+    final r = repo();
+    final src = (await r.play(mediaFromCard(TitleCard.fromJson(_card('m1')))))!;
+    expect(src.source, 'https://cdn.example/s1/master.m3u8');
+    expect(src.isTrailer, isFalse);
+    expect(src.startAt, const Duration(seconds: 125));
+    expect(src.subtitles.single.label, 'Hindi');
+    expect(src.progress!.titleId, 'm1');
+    expect(src.progress!.episodeId, isNull);
+    expect(requests.last.headers['X-Profile-Id'], 'p1');
+
+    final session = PlaybackSession(r.api, src.sessionId!, interval: const Duration(milliseconds: 20));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await session.close();
+    final seen = [for (final q in requests) '${q.method} ${q.url.path.replaceFirst('/api/v1', '')}'];
+    expect(seen, contains('POST /playback/sessions/s1/heartbeat'));
+    expect(seen.last, 'DELETE /playback/sessions/s1');
+
+    // An expired link asks for a new one.
+    routes['GET /titles/m1/play'] = (_) => _ok(play('s2'));
+    expect((await src.reload!())!.sessionId, 's2');
+  });
+
+  test('a series plays the episode to resume, else its first', () async {
+    Map<String, dynamic>? resume;
+    routes['GET /titles/title-x'] = (_) => _ok({
+      ..._card('x', type: 'series'),
+      'seasons': [
+        {'seasonNumber': 1, 'episodeCount': 2},
+      ],
+      'viewer': {'inWatchlist': false, 'resume': resume},
+    });
+    routes['GET /titles/title-x/seasons/1/episodes'] = (_) => _ok({
+      'titleId': 'x',
+      'seasonNumber': 1,
+      'episodes': [
+        {'id': 'e1', 'episodeNumber': 1, 'title': 'Arrival'},
+      ],
+    });
+    routes['GET /episodes/e1/play'] = (_) => _ok(play('s1'));
+    routes['GET /episodes/e2/play'] = (_) => _ok(play('s2'));
+    final r = repo();
+    final m = mediaFromCard(TitleCard.fromJson(_card('x', type: 'series')));
+    expect((await r.play(m))!.progress!.episodeId, 'e1');
+    resume = {'episodeId': 'e2', 'seasonNumber': 1, 'episodeNumber': 2, 'positionSeconds': 4};
+    final src = (await r.play(m))!;
+    expect(src.progress!.episodeId, 'e2');
+    expect(src.label, 'Title x · S1 E2');
+  });
+
+  test('Play needs a sign-in, passes the paywall on, and has nothing for coming soon', () async {
+    routes['GET /titles/m1/play'] = (_) => _err(402, 'PAYWALL');
+    final m = mediaFromCard(TitleCard.fromJson(_card('m1')));
+    await expectLater(repo().play(m), throwsA(isA<ApiException>().having((e) => e.status, 'status', 402)));
+    final before = requests.length;
+    await expectLater(
+      repo(withProfile: false).play(m),
+      throwsA(isA<ApiException>().having((e) => e.code, 'code', CatalogueRepository.signInRequired)),
+    );
+    final soon = DateTime.now().add(const Duration(days: 3)).toIso8601String();
+    expect(await repo().play(mediaFromCard(TitleCard.fromJson(_card('d', extra: {'publishAt': soon})))), isNull);
+    expect(requests.length, before);
+  });
 }

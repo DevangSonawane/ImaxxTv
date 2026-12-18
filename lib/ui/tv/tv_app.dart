@@ -1,17 +1,60 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/auth/session.dart';
+import '../../core/catalogue/catalogue_repository.dart';
 import '../../theme/app_theme.dart';
 import 'screens/tv_home_page.dart';
 import 'screens/tv_my_list_page.dart';
+import 'screens/tv_profiles_page.dart';
 import 'screens/tv_search_page.dart';
 import 'screens/tv_sign_in_page.dart';
 import 'tv_theme.dart';
 
 /// Big-screen app for Android TV / Google TV / Fire TV (and any Flutter TV
 /// target). Shares lib/core + lib/data with the phone app; only the UI differs.
-class TvApp extends StatelessWidget {
-  const TvApp({super.key});
+class TvApp extends StatefulWidget {
+  const TvApp({super.key, this.restoreSession = false});
+
+  /// Restores the saved sign-in first (the real app; tests start signed out).
+  final bool restoreSession;
+
+  @override
+  State<TvApp> createState() => _TvAppState();
+}
+
+class _TvAppState extends State<TvApp> {
+  final _nav = GlobalKey<NavigatorState>();
+
+  @override
+  void initState() {
+    super.initState();
+    catalogue.api.onProfileLocked = _unlockActiveProfile;
+    if (widget.restoreSession) session.restore();
+  }
+
+  /// `403 PROFILE_LOCKED` mid-session: PIN pad, then the call is retried. Back → profiles.
+  Future<bool> _unlockActiveProfile() async {
+    final p = session.activeProfile, nav = _nav.currentState;
+    if (p == null || nav == null) return false;
+    if (await askTvPin(nav, p)) return true;
+    nav.popUntil((r) => r.isFirst);
+    session.switchProfile();
+    return false;
+  }
+
+  /// The catalogue is open to everyone; signing in adds profiles and playback.
+  Widget get _home => ListenableBuilder(
+    listenable: session,
+    builder: (_, _) => switch (session.stage) {
+      SessionStage.loading when widget.restoreSession => Scaffold(
+        backgroundColor: AppColors.bg,
+        body: Center(child: Image.asset('assets/brand/logo.png', width: 420)),
+      ),
+      SessionStage.choosingProfile => const TvProfilesPage(),
+      _ => const TvShell(),
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -30,7 +73,8 @@ class TvApp extends StatelessWidget {
         const SingleActivator(LogicalKeyboardKey.select): const ActivateIntent(),
       },
       builder: (context, child) => TvCanvas(child: child!),
-      home: const TvShell(),
+      navigatorKey: _nav,
+      home: _home,
     );
   }
 }
@@ -51,7 +95,7 @@ class _TvShellState extends State<TvShell> {
     0 => const TvHomePage(),
     1 => const TvSearchPage(),
     2 => const TvMyListPage(),
-    _ => const TvSignInPage(),
+    _ => const TvAccountPage(),
   };
 
   @override

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  One Catalogue API GET (CATALOGUE_API.md) off the render thread.
-  Set `request` = { kind, path, ...anything to echo back } and control = "RUN";
-  `response` = { kind, ok, data | error: { code, message }, request }.
+  One API call, or a read / write of the saved sign-in, off the render thread.
+  Set `request` = { kind, path, method, body (JSON string), token, profileId, ...anything to
+  echo back } or { kind, registry: "load" | "save", value }, then control = "RUN";
+  `response` = { kind, ok, status, data | error: { code, message, details }, request }.
 -->
 <component name="CatalogueTask" extends="Task">
     <interface>

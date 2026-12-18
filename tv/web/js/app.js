@@ -13,6 +13,9 @@
   var query = '';
   var detailsId = null;
   var searchTimer = null, searchSeq = 0;
+  var view = 'home';          // what is on screen: a tab, details, profiles or pin
+  var signIn = {};            // the current device code (Account tab)
+  var people = [], pin = null; // "Who's watching" list; { profile, typed } on the PIN pad
 
   // Lay out at 1920×1080 and scale to whatever the TV reports (720p, 1080p, 4K).
   function fit() {
@@ -33,15 +36,20 @@
     for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('active', tabs[i].getAttribute('data-tab') === tab);
   }
 
-  function render(view, id) {
+  function render(name, id, data) {
+    if (view === 'account' && name !== 'account') Api.stopSignIn();
+    view = name;
+    var full = view === 'details' || view === 'profiles' || view === 'pin';
     detailsId = view === 'details' ? id : null;
-    nav.style.display = view === 'details' ? 'none' : '';
-    page.style.top = view === 'details' ? '0' : '130px';
-    if (view === 'home') { page.innerHTML = Views.home(); setBackdrop(Views.title(C.hero[0])); }
+    nav.style.display = full ? 'none' : '';
+    page.style.top = full ? '0' : '130px';
+    if (view === 'profiles') { page.innerHTML = Views.profiles(data && data.list, data && data.error); setBackdrop(null); }
+    else if (view === 'pin') { page.innerHTML = Views.pin(pin.profile.name, pin.typed.length, pin.error); setBackdrop(null); }
+    else if (view === 'home') { page.innerHTML = Views.home(); setBackdrop(Views.title(C.hero[0])); }
     else if (view === 'details') { page.innerHTML = Views.details(id); setBackdrop(Views.title(id)); }
     else if (view === 'search') { page.innerHTML = Views.search(query); setBackdrop(null); }
-    else if (view === 'mylist') { page.innerHTML = Views.myList(); setBackdrop(null); }
-    else { page.innerHTML = Views.account(); setBackdrop(null); }
+    else if (view === 'mylist') { page.innerHTML = Views.myList(data); setBackdrop(null); if (!data) loadMySpace(); }
+    else { page.innerHTML = Views.account(signIn); setBackdrop(null); }
   }
 
   function showTab(name, keepFocus) {
@@ -49,8 +57,116 @@
     history = [];
     setTabUI();
     render(name);
+    if (name === 'account' && !Api.user()) startSignIn();
     if (!keepFocus) Focus.first(name === 'home' ? '.hero .btn' : name === 'search' ? '.key' : '#page .focusable');
   }
+
+  /* Redraws the page on screen without losing the remote's place. */
+  function redraw(name, data) {
+    var f = Focus.get();
+    var inNav = f && nav.contains(f);
+    var action = f && f.getAttribute('data-action');
+    render(name, null, data);
+    if (inNav) return;
+    Focus.reset();
+    Focus.first(action && document.querySelector('#page [data-action="' + action + '"]') ? '#page [data-action="' + action + '"]'
+      : document.querySelector('#page .focusable') ? '#page .focusable' : '#nav .tab.active');
+  }
+
+  function loadMySpace() {
+    if (!Api.live || !Api.profile()) return;
+    Api.mySpace(function (d) { if (view === 'mylist' && !Player.isOpen()) redraw('mylist', d); });
+  }
+
+  /* ---- sign-in, profiles, PIN ---- */
+
+  function startSignIn() {
+    signIn = {};
+    Api.startSignIn(function (s) {
+      if (s.approved) { openProfiles(); return; }
+      signIn = s;
+      if (view === 'account') redraw('account');
+    });
+  }
+
+  function openProfiles(message) {
+    history = [];
+    render('profiles');
+    Focus.reset();
+    Api.profiles(function (err, list) {
+      if (view !== 'profiles') return;
+      people = list;
+      render('profiles', null, { list: list, error: err && err.message });
+      Focus.reset();
+      Focus.first('#page .focusable');
+      if (message) toast(message);
+    });
+  }
+
+  function openProfile(p) {
+    if (p.requiresPin) { openPin(p); return; }
+    Api.selectProfile(p.id, function (err) {
+      if (err && err.code === 'PROFILE_LOCKED') { openPin(p); return; }
+      if (err) { toast(err.message); return; }
+      profileReady();
+    });
+  }
+
+  function openPin(p) {
+    pin = { profile: p, typed: '', error: '' };
+    render('pin');
+    Focus.reset();
+    Focus.first('#page .key');
+  }
+
+  function digit(k) {
+    if (!pin || pin.busy) return;
+    pin.error = '';
+    if (k === '⌫') pin.typed = pin.typed.slice(0, -1);
+    else if (pin.typed.length < 4) pin.typed += k;
+    drawPin();
+    if (pin.typed.length < 4) return;
+    var p = pin.profile;
+    pin.busy = true;
+    Api.unlock(p.id, pin.typed, function (err) {
+      if (view !== 'pin' || pin.profile !== p) return;
+      pin.busy = false;
+      if (!err) {
+        Api.selectProfile(p.id, function (e2) { if (e2) toast(e2.message); else profileReady(); });
+        return;
+      }
+      var left = err.details && err.details.attemptsLeft;
+      pin.typed = '';
+      pin.error = err.code === 'PIN_INVALID' ? 'Wrong PIN.' + (left == null ? '' : ' Tries left: ' + left) : err.message;
+      drawPin();
+    });
+  }
+  function drawPin() {
+    var f = Focus.get(), k = f && f.getAttribute('data-key');
+    render('pin');
+    Focus.reset();
+    Focus.first(k ? '#page .key[data-key="' + k + '"]' : '#page .key');
+  }
+
+  // The home rows, age limit and kids home all follow the profile.
+  function profileReady() {
+    pin = null;
+    showTab('home');
+    refreshHome();
+  }
+
+  Api.onSignedOut = function () {
+    if (Player.isOpen()) Player.close();
+    showTab('home');
+    toast('You were signed out. Please sign in again.');
+  };
+  // The 12-hour unlock ran out: back to the profiles, where the PIN pad is.
+  Api.onLocked = function () {
+    if (view === 'profiles' || view === 'pin') return;
+    if (Player.isOpen()) Player.close();
+    Api.leaveProfile();
+    openProfiles('This profile is locked. Enter its PIN again.');
+  };
 
   function openDetails(id) {
     var f = Focus.get();
@@ -61,26 +177,60 @@
     var t = Views.title(id);
     if (!t.fromApi) return;
     // Fill in the title page (GET /titles/{slug}, episodes, similar) and redraw.
-    function redraw() {
-      if (detailsId !== id || Player.isOpen()) return;
-      render('details', id);
-      Focus.reset();
-      Focus.first('.details .btn');
-    }
-    Api.loadTitle(t, function (err) {
-      t.error = err ? (err.code === 'TITLE_NOT_FOUND' ? 'This title isn\'t available.' : err.message) : null;
-      redraw();
-    });
-    Api.similar(t, function (list) { t.similarList = list; redraw(); });
+    loadDetails(t);
+    Api.similar(t, function (list) { t.similarList = list; redrawDetails(id); });
   }
 
-  function play(t, trailerOnly) {
-    if (!t.fromApi) { Player.open(t); return; }
-    // The main video needs the playback API (Part 8); Play opens the trailer until then.
-    Api.trailer(t, function (err, url) {
-      if (err || !url) { toast(err && err.code !== 'TRAILER_NOT_FOUND' ? err.message : t.title + ' is coming soon to IMAXX TV'); return; }
-      Player.open({ title: t.title + ' · Trailer', src: url });
+  function redrawDetails(id, selector) {
+    if (detailsId !== id || Player.isOpen()) return;
+    render('details', id);
+    Focus.reset();
+    Focus.first(selector && document.querySelector(selector) ? selector : '.details .btn');
+  }
+
+  function loadDetails(t) {
+    Api.loadTitle(t, function (err) {
+      t.error = err ? (err.code === 'TITLE_NOT_FOUND' ? 'This title isn\'t available.' : err.message) : null;
+      redrawDetails(t.id);
     });
+  }
+
+  function toggleList(t) {
+    if (!t.fromApi) { toast('Added ' + t.title + ' to My List'); return; }
+    if (!Api.profile()) { needSignIn(); return; }
+    Api.toggleList(t, function (err, inList) {
+      toast(err ? err.message : (inList ? 'Added to My List' : 'Removed from My List'));
+      redrawDetails(t.id, '#page [data-action="mylist"]');
+    });
+  }
+
+  /* Playing needs a login, even for free titles. */
+  function needSignIn() {
+    if (Api.user()) { openProfiles(); return; }
+    showTab('account');
+    toast('Sign in to watch');
+  }
+
+  var opening = false;
+  /* [ep] = { id, label } for an episode card. A 402 shows the API's paywall message. */
+  function play(t, trailerOnly, ep) {
+    if (!t.fromApi) { Player.open(t); return; }
+    if (!trailerOnly && !Api.profile()) { needSignIn(); return; }
+    if (opening) return;
+    opening = true;
+    var from = view;
+    function opened(err, src) {
+      opening = false;
+      if (view !== from) { Api.endSession(src); return; } // left the page meanwhile
+      if (err || !src) { toast(err && err.code !== 'TRAILER_NOT_FOUND' ? err.message : t.title + ' is coming soon to IMAXX TV'); return; }
+      Player.open(src, function () {
+        // Fresh Resume label, episode progress and continue-watching row.
+        if (trailerOnly) return;
+        if (view === 'details' && detailsId === t.id) loadDetails(t);
+        else if (view === 'home') refreshHome();
+      });
+    }
+    if (trailerOnly) Api.trailer(t, opened); else Api.play(t, ep || null, opened);
   }
 
   function runSearch() {
@@ -101,6 +251,8 @@
 
   function back() {
     if (Player.isOpen()) { Player.close(); return; }
+    if (view === 'pin') { openProfiles(); return; }
+    if (view === 'profiles') { if (Api.profile() || !Api.user()) showTab('home'); else Platform.exitApp(); return; }
     if (history.length) {
       var prev = history.pop();
       render(prev.view);
@@ -117,8 +269,20 @@
     var action = el.getAttribute('data-action');
     var id = el.getAttribute('data-id');
     if (action === 'open') openDetails(id);
-    else if (action === 'play' || action === 'trailer') play(Views.title(id));
-    else if (action === 'mylist') toast('Added ' + Views.title(id).title + ' to My List'); // TODO(api): /me/watchlist needs TV sign-in
+    else if (action === 'play' || action === 'trailer') {
+      var ep = el.getAttribute('data-episode');
+      play(Views.title(id), action === 'trailer', ep && { id: ep, label: el.getAttribute('data-label') });
+    }
+    else if (action === 'mylist') toggleList(Views.title(id));
+    else if (action === 'season') {
+      var n = Number(el.getAttribute('data-season'));
+      Api.loadSeason(Views.title(id), n, function () { redrawDetails(id, '#page [data-season="' + n + '"]'); });
+    }
+    else if (action === 'profiles') openProfiles();
+    else if (action === 'profile') people.forEach(function (p) { if (p.id === id) openProfile(p); });
+    else if (action === 'digit') digit(el.getAttribute('data-key'));
+    else if (action === 'newcode') startSignIn();
+    else if (action === 'signout') Api.signOut(function () { showTab('home'); refreshHome(); });
     else if (action === 'type' || action === 'backspace' || action === 'clear') {
       if (action === 'type') query += el.getAttribute('data-key');
       else if (action === 'backspace') query = query.slice(0, -1);
@@ -141,7 +305,7 @@
   Focus.onChange(function (el) {
     var t = el.getAttribute('data-tab');
     if (t && t !== tab) { showTab(t, true); return; }
-    if (tab === 'home' && !history.length && el.classList.contains('card')) {
+    if (view === 'home' && el.classList.contains('card')) {
       var title = Views.title(el.getAttribute('data-id'));
       setBackdrop(title);
       document.getElementById('hero-info').innerHTML = Views.heroInfo(title);
@@ -149,6 +313,8 @@
   });
 
   document.addEventListener('keydown', function (e) {
+    // Number keys on the remote type the PIN.
+    if (view === 'pin' && e.keyCode >= 48 && e.keyCode <= 57) { digit(String(e.keyCode - 48)); e.preventDefault(); return; }
     var name = Platform.keyName(e);
     if (!name) return;
     e.preventDefault();
@@ -166,13 +332,17 @@
     if (!el.getAttribute('data-tab')) activate(el);
   });
 
-  showTab('home');
-
   // Swap in the API catalogue once it has published titles (bundled until then).
-  Api.loadHome(function (live) {
-    if (!live || tab !== 'home' || history.length || Player.isOpen()) return;
-    render('home');
-    Focus.reset();
-    Focus.first('.hero .btn');
-  });
+  function refreshHome() {
+    Api.loadHome(function (live) {
+      if (!live || view !== 'home' || Player.isOpen()) return;
+      render('home');
+      Focus.reset();
+      Focus.first('.hero .btn');
+    });
+  }
+
+  showTab('home');
+  if (Api.user()) openProfiles(); // signed in on an earlier run
+  else refreshHome();
 })();

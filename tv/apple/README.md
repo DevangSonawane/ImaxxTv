@@ -9,7 +9,9 @@ Account / TV sign-in. Uses native tvOS pieces: card focus effect, top tab bar,
 |---|---|
 | `ImaxxTV/ImaxxTVApp.swift` | Entry + tab bar |
 | `ImaxxTV/Catalog.swift` | Catalogue API client + `CatalogStore` (falls back to `Media/catalog.json` while the API has no titles) |
-| `ImaxxTV/Screens.swift` | Home, Details, Player, Search, My Space, Sign-in |
+| `ImaxxTV/Session.swift` | Device-code sign-in, profiles, token refresh, keychain |
+| `ImaxxTV/Account.swift` | Account tab, sign-in code, Who's watching, PIN pad |
+| `ImaxxTV/Screens.swift` | Home, Details, Player, Search, My Space |
 | `ImaxxTV/Components.swift` | Art, rails, buttons |
 | `ImaxxTV/Theme.swift` | Design tokens |
 | `ImaxxTV/Media/` | Copied in by `tool/sync_tv_assets.sh` (git-ignored) |
@@ -30,5 +32,6 @@ To run it you need a tvOS simulator runtime (Xcode → Settings → Components �
 account yet. When the company account exists, set `DEVELOPMENT_TEAM` (target
 ImaxxTV → Signing & Capabilities) and change the bundle ID `tv.imaxx.appletv`
 if needed. Also still needed: tvOS app icon + Top Shelf image (layered brand
-assets), FairPlay DRM, real TV sign-in API (needed for My Space: `/me/…`), main
-video via the playback API (Part 8: Play opens the HLS trailer until then).
+assets), a QR code on the sign-in page (waits for a public activate URL). No DRM at launch.
+
+Sign-in, profiles and main-video playback compile but have not been run.

@@ -6,17 +6,19 @@ import 'package:video_player/video_player.dart';
 
 import '../../../core/api/api_client.dart';
 import '../../../core/catalogue/catalogue_repository.dart';
-import '../../../core/player/video_source.dart';
+import '../../../core/player/playback_controller.dart';
 import '../../../data/mock_data.dart';
 import '../../../theme/app_theme.dart';
 import '../tv_theme.dart';
+import '../widgets/tv_focusable.dart';
+import 'tv_sign_in_page.dart';
 
 void _tvNotice(BuildContext context, String text) => ScaffoldMessenger.maybeOf(context)
   ?..hideCurrentSnackBar()
   ..showSnackBar(SnackBar(content: Text(text, style: TvText.bodyStrong)));
 
-/// Play on the big screen: the main video once the playback API lands, the
-/// trailer (bundled or signed HLS) until then.
+/// Play on the big screen: the main video from the resume point. Signed out → the
+/// sign-in screen; not covered by the plan → the API's paywall message.
 Future<void> tvPlay(BuildContext context, Media m, {Episode? episode}) =>
     _open(context, m, () => catalogue.play(m, episode: episode));
 
@@ -26,11 +28,16 @@ Future<void> _open(BuildContext context, Media m, Future<PlaySource?> Function()
   final nav = Navigator.of(context);
   try {
     final src = await get();
-    if (!context.mounted) return;
+    if (!context.mounted) return catalogue.discard(src);
     if (src == null) return _tvNotice(context, '${m.title} is coming soon to IMAXX TV');
     await nav.push(TvPlayerScreen.route(m, src));
   } on ApiException catch (e) {
-    if (context.mounted) _tvNotice(context, e.message);
+    if (!context.mounted) return;
+    if (e.code == CatalogueRepository.signInRequired) {
+      await nav.push(TvSignInScreen.route());
+    } else {
+      _tvNotice(context, e.message);
+    }
   }
 }
 
@@ -52,35 +59,24 @@ class TvPlayerScreen extends StatefulWidget {
 }
 
 class _TvPlayerScreenState extends State<TvPlayerScreen> {
-  // HLS from the API or a bundled asset; DRM still to come (docs/platform-parity.md §4).
-  late final VideoPlayerController _v = videoControllerFor(widget.source);
-  late final ProgressReporter? _progress = catalogue.progressReporter(widget.source.progress);
+  late final PlaybackController _p = PlaybackController(widget.source);
+  VideoPlayerController get _v => _p.video;
   final _focus = FocusNode();
-  bool _chrome = true;
+  bool _chrome = true, _wasPlaying = false;
   Timer? _hide;
 
   @override
   void initState() {
     super.initState();
-    _v.addListener(_tick);
-    _v.initialize().then(
-      (_) async {
-        if (!mounted) return;
-        final start = widget.source.startAt;
-        if (start != null && start > Duration.zero) await _v.seekTo(start);
-        _v.play();
-        _showChrome();
-      },
-      onError: (_) {
-        if (mounted) setState(() {});
-      },
-    );
+    _p.addListener(_tick);
   }
 
   void _tick() {
     if (!mounted) return;
-    _progress?.update(_v.value.position, _v.value.duration, playing: _v.value.isPlaying);
-    if (_v.value.isInitialized && !_v.value.isPlaying && _v.value.position >= _v.value.duration) _chrome = true;
+    final playing = _v.value.isPlaying;
+    if (playing && !_wasPlaying) _showChrome();
+    if (!playing && _p.atEnd) _chrome = true;
+    _wasPlaying = playing;
     setState(() {});
   }
 
@@ -93,18 +89,23 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
   }
 
   void _togglePlay() {
-    _v.value.isPlaying ? _v.pause() : _v.play();
+    _p.togglePlay();
     _showChrome();
   }
 
   void _seek(int seconds) {
-    final d = _v.value.duration;
-    var t = _v.value.position + Duration(seconds: seconds);
-    if (t < Duration.zero) t = Duration.zero;
-    if (t > d) t = d;
-    _v.seekTo(t).then((_) => _progress?.seeked());
+    _p.skip(seconds);
     _showChrome();
   }
+
+  /// ↓ opens the audio & subtitles panel (Back closes it).
+  Future<void> _openTracks() => Navigator.of(context).push(
+    PageRouteBuilder<void>(
+      opaque: false,
+      barrierColor: Colors.black54,
+      pageBuilder: (_, _, _) => _TracksPanel(player: _p),
+    ),
+  );
 
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
@@ -125,6 +126,8 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
       _seek(-10);
     } else if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.mediaFastForward) {
       _seek(10);
+    } else if (k == LogicalKeyboardKey.arrowDown && _p.hasTrackOptions) {
+      _openTracks();
     } else if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) {
       _showChrome();
     } else {
@@ -136,8 +139,8 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
   @override
   void dispose() {
     _hide?.cancel();
-    _progress?.close();
-    _v.dispose();
+    _p.removeListener(_tick);
+    _p.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -163,12 +166,27 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
           fit: StackFit.expand,
           children: [
             Center(
-              child: v.hasError
-                  ? Text('This video could not be played.', style: TvText.body)
+              child: _p.error != null
+                  ? Text(_p.error!, style: TvText.body)
                   : v.isInitialized
                   ? AspectRatio(aspectRatio: v.aspectRatio, child: VideoPlayer(_v))
                   : const CircularProgressIndicator(color: AppColors.gold),
             ),
+            if (v.caption.text.isNotEmpty)
+              Positioned(
+                left: 200,
+                right: 200,
+                bottom: _chrome ? 220 : 80,
+                child: Center(
+                  child: ColoredBox(
+                    color: Colors.black54,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      child: Text(v.caption.text, textAlign: TextAlign.center, style: TvText.h1),
+                    ),
+                  ),
+                ),
+              ),
             AnimatedOpacity(
               opacity: _chrome ? 1 : 0,
               duration: const Duration(milliseconds: 250),
@@ -214,7 +232,11 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      Text('OK  play / pause      ◀ ▶  10 s      BACK  exit', style: TvText.caption),
+                      Text(
+                        'OK  play / pause      ◀ ▶  10 s      '
+                        '${_p.hasTrackOptions ? '▼  audio & subtitles      ' : ''}BACK  exit',
+                        style: TvText.caption,
+                      ),
                     ],
                   ),
                 ),
@@ -225,4 +247,85 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
       ),
     );
   }
+}
+
+class _TracksPanel extends StatelessWidget {
+  const _TracksPanel({required this.player});
+  final PlaybackController player;
+
+  @override
+  Widget build(BuildContext context) {
+    void choose(VoidCallback action) {
+      Navigator.of(context).pop();
+      action();
+    }
+
+    return ListenableBuilder(
+      listenable: player,
+      builder: (context, _) => Align(
+        alignment: Alignment.centerRight,
+        child: Material(
+          color: AppColors.surface,
+          child: SizedBox(
+            width: 620,
+            height: double.infinity,
+            child: ListView(
+              padding: const EdgeInsets.all(TvSize.safeY),
+              children: [
+                if (player.audioTracks.length > 1) ...[
+                  Text('Audio', style: TvText.h2),
+                  for (final (i, t) in player.audioTracks.indexed)
+                    _TrackOption(
+                      label: PlaybackController.audioLabel(t, i),
+                      selected: t.isSelected,
+                      autofocus: t.isSelected,
+                      onSelect: () => choose(() => player.selectAudio(t)),
+                    ),
+                  const SizedBox(height: 40),
+                ],
+                if (player.source.subtitles.isNotEmpty) ...[
+                  Text('Subtitles', style: TvText.h2),
+                  _TrackOption(
+                    label: 'Off',
+                    selected: player.subtitle == null,
+                    autofocus: player.audioTracks.length < 2,
+                    onSelect: () => choose(() => player.selectSubtitle(null)),
+                  ),
+                  for (final t in player.source.subtitles)
+                    _TrackOption(
+                      label: t.label,
+                      selected: player.subtitle?.url == t.url,
+                      onSelect: () => choose(() => player.selectSubtitle(t)),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TrackOption extends StatelessWidget {
+  const _TrackOption({required this.label, required this.selected, required this.onSelect, this.autofocus = false});
+  final String label;
+  final bool selected, autofocus;
+  final VoidCallback onSelect;
+
+  @override
+  Widget build(BuildContext context) => TvFocusable(
+    autofocus: autofocus,
+    scale: 1.02,
+    onSelect: onSelect,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: TvText.bodyStrong)),
+          if (selected) const Icon(Icons.check_rounded, color: AppColors.gold, size: 32),
+        ],
+      ),
+    ),
+  );
 }

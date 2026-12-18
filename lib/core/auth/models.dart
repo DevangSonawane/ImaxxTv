@@ -150,3 +150,34 @@ const appLanguages = {
   'ml': 'മലയാളം',
   'gu': 'ગુજરાતી',
 };
+
+/// `POST /auth/device/code`: what the TV shows while it waits for the phone.
+class DeviceCode {
+  const DeviceCode({
+    required this.deviceCode,
+    required this.userCode,
+    this.verificationUrl,
+    this.expiresIn = 600,
+    this.interval = 5,
+  });
+
+  final String deviceCode, userCode;
+  final String? verificationUrl;
+  final int expiresIn, interval;
+
+  /// The activate page, or null while the backend still points it at localhost.
+  String? get publicUrl {
+    final host = Uri.tryParse(verificationUrl ?? '')?.host ?? '';
+    return host.isEmpty || host == 'localhost' || host == '127.0.0.1' ? null : verificationUrl;
+  }
+
+  factory DeviceCode.fromJson(Map<String, dynamic> j) => DeviceCode(
+    deviceCode: j['deviceCode'] as String,
+    userCode: j['userCode'] as String,
+    verificationUrl: j['verificationUrl'] as String?,
+    expiresIn: (j['expiresIn'] as num?)?.toInt() ?? 600,
+    interval: (j['interval'] as num?)?.toInt() ?? 5,
+  );
+}
+
+enum DeviceCodeStatus { pending, approved, expired }

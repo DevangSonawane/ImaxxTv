@@ -484,7 +484,14 @@ class SeasonEpisodes {
 
 /// Signed HLS link, valid ~4 hours: fetch again once [expiresAt] passes.
 class TrailerLink {
-  const TrailerLink({required this.hlsUrl, this.thumbnailUrl, this.durationSeconds, this.expiresAt});
+  const TrailerLink({
+    required this.hlsUrl,
+    this.thumbnailUrl,
+    this.durationSeconds,
+    this.expiresAt,
+    this.subtitles = const [],
+  });
+  final List<SubtitleTrack> subtitles;
   final String hlsUrl;
   final String? thumbnailUrl;
   final int? durationSeconds;
@@ -497,7 +504,61 @@ class TrailerLink {
     thumbnailUrl: j['thumbnailUrl'] as String?,
     durationSeconds: _int(j['durationSeconds']),
     expiresAt: _date(j['expiresAt']),
+    subtitles: SubtitleTrack.listFrom(j['subtitles']),
   );
+}
+
+/// One subtitle track: the same tracks are in the HLS manifest, [url] is the
+/// WebVTT file for players that load it separately.
+class SubtitleTrack {
+  const SubtitleTrack({required this.label, required this.url, this.languageCode});
+  final String label, url;
+  final String? languageCode;
+
+  static List<SubtitleTrack> listFrom(Object? json) => [
+    for (final s in (json is List ? json : const []).whereType<Map<String, dynamic>>())
+      if (s['url'] is String)
+        SubtitleTrack(
+          label: '${s['label'] ?? s['name'] ?? s['languageCode'] ?? 'Subtitles'}',
+          url: s['url'] as String,
+          languageCode: s['languageCode'] as String?,
+        ),
+  ];
+}
+
+/// `GET /titles/{id}/play` / `GET /episodes/{id}/play`: the main video's signed HLS
+/// link (6 h) and the playback session the player keeps alive.
+class PlayInfo {
+  const PlayInfo({
+    required this.hlsUrl,
+    this.sessionId,
+    this.expiresAt,
+    this.maxQuality,
+    this.subtitles = const [],
+    this.resumeSeconds,
+  });
+
+  final String hlsUrl;
+  final String? sessionId, maxQuality;
+  final DateTime? expiresAt;
+  final List<SubtitleTrack> subtitles;
+
+  /// Where to start; null when the response has no resume point.
+  final int? resumeSeconds;
+
+  factory PlayInfo.fromJson(Map<String, dynamic> j) {
+    final stream = j['stream'] is Map<String, dynamic> ? j['stream'] as Map<String, dynamic> : j;
+    final session = j['session'] is Map<String, dynamic> ? j['session'] as Map<String, dynamic> : const {};
+    final resume = j['resume'];
+    return PlayInfo(
+      hlsUrl: stream['hlsUrl'] as String,
+      sessionId: (j['sessionId'] ?? session['id'] ?? session['sessionId'] ?? stream['sessionId']) as String?,
+      expiresAt: _date(stream['expiresAt'] ?? j['expiresAt']),
+      maxQuality: stream['maxQuality']?.toString(),
+      subtitles: SubtitleTrack.listFrom(j['subtitles'] ?? stream['subtitles']),
+      resumeSeconds: _int(resume is Map ? resume['positionSeconds'] : j['resumePositionSeconds'] ?? resume),
+    );
+  }
 }
 
 class PersonRef {

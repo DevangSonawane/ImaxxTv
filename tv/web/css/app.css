@@ -129,7 +129,26 @@ body { font-family: Inter, "Samsung One", "LG Smart UI", Roboto, Arial, sans-ser
 .code { display: flex; margin-top: 40px; }
 .code span { width: 96px; height: 120px; margin-right: 16px; display: flex; align-items: center; justify-content: center;
   font-size: 64px; font-weight: 800; color: var(--gold); background: var(--surface); border: 3px solid var(--gold); border-radius: 16px; }
-.signin .logo { width: 420px; }
+.code span { width: 88px; height: 112px; margin-right: 14px; }
+.code b { font-size: 64px; color: var(--gold); margin-right: 14px; align-self: center; }
+.signin .logo { width: 360px; }
+
+/* Who's watching + PIN */
+.who { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.who .people { display: flex; margin: 64px 0 48px; }
+.who .person { margin: 0 20px; text-align: center; font-size: 24px; font-weight: 600; }
+.who .face { width: 228px; height: 228px; margin-bottom: 20px; border: 4px solid transparent; border-radius: 16px;
+  display: flex; align-items: center; justify-content: center; font-size: 72px; font-weight: 800; color: #fff; }
+.who .face.focused { border-color: var(--gold); transform: scale(1.08); }
+.who .dots { display: flex; margin: 32px 0 20px; }
+.who .dots i { width: 28px; height: 28px; margin: 0 14px; border: 3px solid var(--gold); border-radius: 50%; }
+.who .dots i.on { background: var(--gold); }
+.who .error { height: 40px; font-size: 24px; color: #ff5a5a; }
+.who .pad { width: 408px; display: flex; flex-wrap: wrap; }
+.who .pad .key { width: 120px; height: 90px; margin: 8px; font-size: 40px; }
+.who .pad .key.blank { visibility: hidden; }
+.seasons { display: flex; padding: 0 var(--safe-x) 24px; }
+.seasons .current { box-shadow: inset 0 -4px 0 var(--gold); }
 
 /* Player */
 #player { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #000; z-index: 20; display: none; }
@@ -145,6 +164,15 @@ body { font-family: Inter, "Samsung One", "LG Smart UI", Roboto, Arial, sans-ser
 #player .track { flex: 1; height: 10px; margin: 0 24px; background: rgba(255,255,255,.24); border-radius: 6px; overflow: hidden; }
 #player .track i { display: block; height: 100%; width: 0; background: var(--gold); }
 #player .hint { font-size: 20px; color: var(--muted); margin-top: 16px; }
+
+#player .caption-line { position: absolute; left: 200px; right: 200px; bottom: 200px; text-align: center; font-size: 40px; font-weight: 700; }
+#player .caption-line span { background: rgba(0,0,0,.6); padding: 4px 16px; }
+#player .message { position: absolute; left: 0; right: 0; top: 500px; text-align: center; font-size: 30px; }
+#player .tracks { position: absolute; right: 0; top: 0; bottom: 0; width: 620px; padding: var(--safe-y); background: var(--surface); display: none; overflow: hidden; }
+#player .tracks.open { display: block; }
+#player .tracks h2 { font-size: 30px; margin: 24px 0 12px; }
+#player .tracks .opt { font-size: 24px; font-weight: 600; padding: 16px 20px; border: 4px solid transparent; border-radius: 12px; }
+#player .tracks .opt.focused { border-color: var(--gold); }
 
 /* Toast */
 #overlay .toast { position: absolute; left: 50%; bottom: 80px; transform: translateX(-50%); z-index: 30;

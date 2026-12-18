@@ -56,6 +56,9 @@ struct Title: Decodable, Identifiable, Hashable {
     var bannerArt: String?
     var hasTrailer: Bool?
     var rank: Int?
+    var resume: CatalogueAPI.Resume?
+    var inList: Bool?
+    var comingSoon: Bool?
 
     struct Palette: Decodable, Hashable {
         let a: String
@@ -65,7 +68,13 @@ struct Title: Decodable, Identifiable, Hashable {
 
     var fromApi: Bool { slug != nil }
     var isSeries: Bool { type == "show" }
-    var canPlay: Bool { fromApi || trailer != nil }
+    var canPlay: Bool { (fromApi && comingSoon != true) || trailer != nil }
+    /// "Resume S1 E3" / "Resume" / "Play".
+    var playLabel: String {
+        guard fromApi else { return progress > 0 ? "Resume" : "Play Trailer" }
+        let episode = resume?.label.map { " \($0)" } ?? ""
+        return ((resume?.positionSeconds ?? 0) > 0 ? "Resume" : "Play") + episode
+    }
 
     var metaLine: String {
         [year > 0 ? String(year) : "", rating, duration, genres.prefix(3).joined(separator: " · ")]
@@ -95,11 +104,14 @@ enum Media {
 struct APIError: Error, LocalizedError {
     let code: String
     let message: String
+    /// HTTP status; 0 when the API couldn't be reached.
+    var status = -1
+    var attemptsLeft: Int?
     var errorDescription: String? { message }
 }
 
-/// Logged-out calls of the Catalogue API (no TV sign-in yet, so no X-Profile-Id
-/// and no /me endpoints): home, title page, episodes, similar, trailer, search.
+/// Catalogue, playback and /me calls. Browsing works signed out; once `TVSession` has a
+/// sign-in and a profile, each call carries its token and X-Profile-Id.
 enum CatalogueAPI {
     static let base = URL(string: "https://imaxx-api-746079734000.asia-south1.run.app/api/v1")!
 
@@ -107,25 +119,88 @@ enum CatalogueAPI {
         let success: Bool
         let data: T?
         let error: Err?
-        struct Err: Decodable { let code: String; let message: String }
+        struct Err: Decodable {
+            let code: String
+            let message: String
+            let details: Details?
+            struct Details: Decodable {
+                let attemptsLeft: Int?
+                private enum K: String, CodingKey { case attemptsLeft }
+                init(from d: Decoder) throws {
+                    attemptsLeft = try? d.container(keyedBy: K.self).decode(Int.self, forKey: .attemptsLeft)
+                }
+            }
+        }
     }
 
-    static func get<T: Decodable>(_ path: String, _ query: [String: String] = [:], as: T.Type) async throws -> T {
+    /// For calls whose answer doesn't matter.
+    struct Empty: Decodable { init() {}; init(from _: Decoder) throws {} }
+
+    private static let deadSession: Set = [
+        "UNAUTHORIZED", "INVALID_TOKEN", "SESSION_REVOKED", "REFRESH_TOKEN_EXPIRED", "INVALID_REFRESH_TOKEN",
+    ]
+
+    static func get<T: Decodable>(_ path: String, _ query: [String: String] = [:], as type: T.Type) async throws -> T {
+        try await send("GET", path, query, as: type)
+    }
+
+    /// Sends with the session's token; refreshes once on `TOKEN_EXPIRED`, and tells the session
+    /// when the sign-in is gone or the profile needs its PIN again.
+    static func send<T: Decodable>(
+        _ method: String, _ path: String, _ query: [String: String] = [:], body: [String: Any]? = nil,
+        auth: Bool = true, as type: T.Type
+    ) async throws -> T {
+        let payload = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        let headers = auth ? await TVSession.shared.headers : [:]
+        do {
+            return try await perform(method, path, query, payload, headers, as: type)
+        } catch let e as APIError where !headers.isEmpty {
+            if e.status == 401, e.code == "TOKEN_EXPIRED" {
+                if try await TVSession.shared.refresh() {
+                    return try await perform(method, path, query, payload, TVSession.shared.headers, as: type)
+                }
+                await TVSession.shared.expire()
+            } else if e.status == 401, deadSession.contains(e.code) {
+                await TVSession.shared.expire()
+            } else if e.code == "PROFILE_LOCKED", !path.hasPrefix("/profiles") {
+                await TVSession.shared.locked()
+            }
+            throw e
+        }
+    }
+
+    private static func perform<T: Decodable>(
+        _ method: String, _ path: String, _ query: [String: String], _ body: Data?, _ headers: [String: String],
+        as type: T.Type
+    ) async throws -> T {
         var c = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { c.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
         var req = URLRequest(url: c.url!, timeoutInterval: 15)
+        req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let data: Data
+        headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let data: Data, response: URLResponse
         do {
-            (data, _) = try await URLSession.shared.data(for: req)
+            (data, response) = try await URLSession.shared.data(for: req)
+        } catch let e as URLError where e.code == .cancelled {
+            throw CancellationError()
         } catch {
-            throw APIError(code: "NETWORK_ERROR", message: "Could not reach IMAXX TV.")
+            throw APIError(code: "NETWORK_ERROR", message: "Could not reach IMAXX TV.", status: 0)
         }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard let env = try? JSONDecoder().decode(Envelope<T>.self, from: data) else {
-            throw APIError(code: "INTERNAL_ERROR", message: "Something went wrong. Please try again.")
+            throw APIError(code: "BAD_RESPONSE", message: "Something went wrong. Please try again.", status: status)
         }
-        if env.success, let d = env.data { return d }
-        throw APIError(code: env.error?.code ?? "INTERNAL_ERROR", message: env.error?.message ?? "Something went wrong.")
+        if env.success {
+            if let d = env.data { return d }
+            if let none = Empty() as? T { return none }
+        }
+        throw APIError(code: env.error?.code ?? "BAD_RESPONSE", message: env.error?.message ?? "Something went wrong.",
+                       status: status, attemptsLeft: env.error?.details?.attemptsLeft)
     }
 
     struct Card: Decodable {
@@ -142,7 +217,20 @@ enum CatalogueAPI {
         let imageUrl: String?
         let rank: Int?
         let resume: Resume?
-        struct Resume: Decodable { let progressPercent: Int? }
+        let publishAt: String?
+    }
+
+    struct Resume: Decodable, Hashable {
+        let episodeId: String?
+        let seasonNumber: Int?
+        let episodeNumber: Int?
+        let positionSeconds: Int?
+        let progressPercent: Int?
+        /// "S1 E3" for series.
+        var label: String? {
+            guard let seasonNumber, let episodeNumber else { return nil }
+            return "S\(seasonNumber) E\(episodeNumber)"
+        }
     }
 
     struct Row: Decodable {
@@ -170,6 +258,9 @@ enum CatalogueAPI {
         let hasTrailer: Bool?
         let seasons: [Season]?
         let bannerUrl: String?
+        let isComingSoon: Bool?
+        let viewer: Viewer?
+        struct Viewer: Decodable { let inWatchlist: Bool?; let resume: Resume? }
     }
 
     struct Episode: Decodable, Identifiable, Hashable {
@@ -182,6 +273,25 @@ enum CatalogueAPI {
     }
     struct Episodes: Decodable { let episodes: [Episode] }
     struct Trailer: Decodable { let hlsUrl: String }
+
+    /// `GET …/play`. The stream carries its own audio and subtitle tracks.
+    struct Play: Decodable {
+        let sessionId: String?
+        let session: Session?
+        let stream: Stream
+        let resume: Resume?
+        struct Session: Decodable { let id: String? }
+        struct Stream: Decodable { let hlsUrl: String }
+    }
+    struct InList: Decodable { let inWatchlist: Bool? }
+
+    /// ISO dates come with or without fractional seconds.
+    static func isFuture(_ iso: String?) -> Bool {
+        guard let iso else { return false }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return (f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) ?? .distantPast) > .now
+    }
 
     static let ratings = ["U": "U", "UA7": "U/A 7+", "UA13": "U/A 13+", "UA16": "U/A 16+", "A": "A"]
     static let palettes = [
@@ -198,7 +308,7 @@ enum CatalogueAPI {
             landscapeArt: c.imageUrl ?? c.thumbnailUrl ?? c.bannerUrl, portraitArt: c.posterUrl, posterHasTitle: false,
             trailer: nil, synopsis: c.shortSynopsis ?? "", starring: [], director: nil,
             palette: palettes[seed % palettes.count], slug: c.slug ?? c.id, bannerArt: c.imageUrl ?? c.bannerUrl,
-            hasTrailer: nil, rank: c.rank)
+            hasTrailer: nil, rank: c.rank, resume: c.resume, comingSoon: isFuture(c.publishAt))
     }
 }
 
@@ -206,6 +316,17 @@ enum CatalogueAPI {
 struct PlayItem: Identifiable {
     let id = UUID()
     let url: URL
+    let label: String
+    /// Main video only: what to report progress for, where to start, the session to keep alive.
+    var title: Title?
+    var episode: PlayEpisode?
+    var startAt = 0
+    var sessionId: String?
+}
+
+/// The episode a Play button is for; `label` is "S1 E3".
+struct PlayEpisode: Hashable {
+    let id: String
     let label: String
 }
 
@@ -216,6 +337,8 @@ final class CatalogStore: ObservableObject {
     @Published private(set) var catalog = Catalog.bundled
     /// True once the API catalogue replaced the bundled one.
     @Published private(set) var live = false
+    /// Ticks when a main video closed and its position is saved, so pages can refresh Resume.
+    @Published private(set) var watched = 0
 
     /// `GET /home?platform=tv`; falls back to the newest titles, or stays bundled while the API has none.
     func loadHome() async {
@@ -246,8 +369,8 @@ final class CatalogStore: ObservableObject {
         }
     }
 
-    /// `GET /titles/{slug}` (+ episodes of the first season for series).
-    func detail(_ t: Title) async throws -> (Title, [CatalogueAPI.Episode]) {
+    /// `GET /titles/{slug}` and, for series, its seasons.
+    func detail(_ t: Title) async throws -> (Title, [CatalogueAPI.Season]) {
         guard let slug = t.slug else { return (t, []) }
         let d = try await CatalogueAPI.get("/titles/\(slug)", as: CatalogueAPI.Detail.self)
         var x = t
@@ -259,6 +382,8 @@ final class CatalogStore: ObservableObject {
         x.language = d.originalLanguage?.name ?? ""
         x.hasTrailer = d.hasTrailer ?? false
         if let b = d.bannerUrl { x.bannerArt = b; x.landscapeArt = b }
+        if let v = d.viewer { x.inList = v.inWatchlist; x.resume = v.resume }
+        if let soon = d.isComingSoon { x.comingSoon = soon }
         let seasons = d.seasons ?? []
         if x.isSeries {
             x.duration = seasons.isEmpty ? "" : "\(seasons.count) Season\(seasons.count == 1 ? "" : "s")"
@@ -266,10 +391,12 @@ final class CatalogStore: ObservableObject {
             x.duration = s >= 3600 ? "\(s / 3600)h \((s % 3600) / 60)m" : "\(s / 60)m"
         }
         catalog.titles[x.id] = x
-        guard x.isSeries, let first = seasons.first else { return (x, []) }
-        let eps = try? await CatalogueAPI.get(
-            "/titles/\(slug)/seasons/\(first.seasonNumber)/episodes", as: CatalogueAPI.Episodes.self)
-        return (x, eps?.episodes ?? [])
+        return (x, x.isSeries ? seasons : [])
+    }
+
+    func episodes(_ t: Title, season: Int) async throws -> [CatalogueAPI.Episode] {
+        guard let slug = t.slug else { return [] }
+        return try await CatalogueAPI.get("/titles/\(slug)/seasons/\(season)/episodes", as: CatalogueAPI.Episodes.self).episodes
     }
 
     /// "More like this": API `/similar`, or bundled titles sharing a genre.
@@ -287,9 +414,86 @@ final class CatalogStore: ObservableObject {
         return (page?.items ?? []).map(CatalogueAPI.title(from:))
     }
 
+    /// What Play opens: the main video (signed HLS, 6 h) at the resume point. A series without an
+    /// [episode] plays the one to resume, else its first. Bundled titles only have trailers.
+    /// `SIGN_IN_REQUIRED` without a profile; `402` when the plan doesn't cover it.
+    func playItem(for t: Title, episode: PlayEpisode? = nil) async throws -> PlayItem? {
+        guard t.fromApi else { return try await trailerItem(for: t) }
+        guard TVSession.shared.profile != nil else {
+            throw APIError(code: "SIGN_IN_REQUIRED", message: "Sign in to watch \(t.title).", status: 401)
+        }
+        var episode = episode
+        if t.isSeries, episode == nil {
+            let (d, seasons) = try await detail(t)
+            if let id = d.resume?.episodeId {
+                episode = PlayEpisode(id: id, label: d.resume?.label ?? "")
+            } else {
+                for s in seasons {
+                    guard let first = try await episodes(t, season: s.seasonNumber).first else { continue }
+                    episode = PlayEpisode(id: first.id, label: "S\(s.seasonNumber) E\(first.episodeNumber)")
+                    break
+                }
+            }
+            guard episode != nil else { return nil }
+        }
+        let path = episode.map { "/episodes/\($0.id)/play" } ?? "/titles/\(t.id)/play"
+        let p = try await CatalogueAPI.get(path, as: CatalogueAPI.Play.self)
+        guard let url = URL(string: p.stream.hlsUrl) else { return nil }
+        return PlayItem(
+            url: url, label: [t.title, episode?.label ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), title: t,
+            episode: episode, startAt: p.resume?.positionSeconds ?? 0, sessionId: p.sessionId ?? p.session?.id)
+    }
+
+    // MARK: While a main video plays
+
+    /// Every ~15 s, and on pause and exit.
+    func saveProgress(_ item: PlayItem, position: Double, duration: Double) async {
+        guard let t = item.title, duration.isFinite, duration > 0, position.isFinite else { return }
+        var body: [String: Any] = ["titleId": t.id, "positionSeconds": Int(position), "durationSeconds": Int(duration)]
+        if let e = item.episode { body["episodeId"] = e.id }
+        _ = try? await CatalogueAPI.send("PUT", "/me/progress", body: body, as: CatalogueAPI.Empty.self)
+    }
+
+    /// Every 60 s while the player is open.
+    func heartbeat(_ item: PlayItem) async {
+        guard let id = item.sessionId else { return }
+        _ = try? await CatalogueAPI.send("POST", "/playback/sessions/\(id)/heartbeat", as: CatalogueAPI.Empty.self)
+    }
+
+    func endSession(_ item: PlayItem) async {
+        guard let id = item.sessionId else { return }
+        _ = try? await CatalogueAPI.send("DELETE", "/playback/sessions/\(id)", as: CatalogueAPI.Empty.self)
+    }
+
+    func didWatch() { watched += 1 }
+
+    // MARK: My space
+
+    struct MySpace { var resume: [Title] = []; var list: [Title] = []; var history: [Title] = [] }
+
+    func mySpace() async -> MySpace {
+        func cards(_ path: String) async -> [Title] {
+            if let page = try? await CatalogueAPI.get(path, ["limit": "40"], as: CatalogueAPI.CardPage.self) {
+                return page.items.map(CatalogueAPI.title(from:))
+            }
+            return []
+        }
+        let cw: [Title]
+        // Continue watching may be a bare list or { items }.
+        if let list = try? await CatalogueAPI.get("/me/continue-watching", ["limit": "20"], as: [CatalogueAPI.Card].self) {
+            cw = list.map(CatalogueAPI.title(from:))
+        } else { cw = await cards("/me/continue-watching") }
+        return MySpace(resume: cw, list: await cards("/me/watchlist"), history: await cards("/me/history"))
+    }
+
+    /// Returns whether the title is in my list now.
+    func setInList(_ t: Title, _ on: Bool) async throws -> Bool {
+        let r = try await CatalogueAPI.send(on ? "PUT" : "DELETE", "/me/watchlist/\(t.id)", as: CatalogueAPI.InList.self)
+        return r.inWatchlist ?? on
+    }
+
     /// The trailer (signed HLS, valid 4 h, fetched fresh each time) or the bundled file.
-    /// The main video needs the playback API (Part 8); Play opens the trailer until then.
-    func playItem(for t: Title) async throws -> PlayItem? {
+    func trailerItem(for t: Title) async throws -> PlayItem? {
         guard t.fromApi else { return t.trailerURL.map { PlayItem(url: $0, label: t.title) } }
         do {
             let tr = try await CatalogueAPI.get("/titles/\(t.id)/trailer", as: CatalogueAPI.Trailer.self)

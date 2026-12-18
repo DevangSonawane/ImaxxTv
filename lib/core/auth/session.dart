@@ -164,6 +164,39 @@ class Session extends ChangeNotifier {
   Future<Map<String, dynamic>> approveTvCode(String code) async =>
       await api.post('/auth/tv/approve', body: {'code': code.trim()}, auth: true) as Map<String, dynamic>;
 
+  // ---------------------------------------------------------------- TV sign-in (device code)
+
+  /// Starts "sign in with your phone" on a television.
+  Future<DeviceCode> startDeviceCode() async => DeviceCode.fromJson(
+    await api.post('/auth/device/code', body: {'device': await tokens.device()}) as Map<String, dynamic>,
+  );
+
+  /// One poll. `approved` hands out the login tokens once, so they are saved here and
+  /// the session moves to "Who's watching".
+  Future<DeviceCodeStatus> pollDeviceCode(String deviceCode) async {
+    final d = await api.post('/auth/device/token', body: {'deviceCode': deviceCode}) as Map<String, dynamic>;
+    switch (d['status']) {
+      case 'approved':
+        // The tokens sit next to `status`, or in a nested object.
+        final login = {
+          ...d,
+          if (d['accessToken'] == null)
+            ...?d.values.whereType<Map<String, dynamic>>().where((m) => m['accessToken'] != null).firstOrNull,
+        };
+        if (login['accessToken'] == null) throw ApiException('INTERNAL_ERROR', 'Sign-in failed. Please try again.');
+        if (login['user'] == null) {
+          await tokens.save(login);
+          login['user'] = await api.get('/me');
+        }
+        await _signedIn(login);
+        return DeviceCodeStatus.approved;
+      case 'expired':
+        return DeviceCodeStatus.expired;
+      default:
+        return DeviceCodeStatus.pending;
+    }
+  }
+
   // ---------------------------------------------------------------- account
 
   Future<User> refreshUser() async {

@@ -72,11 +72,16 @@ class TokenStore {
     return id;
   }
 
+  /// `android_tv`, `fire_tv` or `jio_stb` when running on a television; null on phones.
+  static String? tvPlatform;
+
+  static const _tvNames = {'android_tv': 'Android TV', 'fire_tv': 'Fire TV', 'jio_stb': 'Jio set-top box'};
+
   /// The `device` object every login sends.
   Future<Map<String, dynamic>> device() async => {
     'deviceId': await deviceId(),
-    'platform': Platform.isIOS ? 'ios' : 'android',
-    'deviceName': Platform.isIOS ? 'iPhone' : 'Android phone',
+    'platform': tvPlatform ?? (Platform.isIOS ? 'ios' : 'android'),
+    'deviceName': _tvNames[tvPlatform] ?? (Platform.isIOS ? 'iPhone' : 'Android phone'),
     'appVersion': '1.0.0',
   };
 

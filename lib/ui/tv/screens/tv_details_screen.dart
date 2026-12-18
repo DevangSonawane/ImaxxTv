@@ -36,7 +36,14 @@ class _TvDetailsScreenState extends State<TvDetailsScreen> {
   @override
   void initState() {
     super.initState();
+    catalogue.watched.addListener(_load);
     _load();
+  }
+
+  @override
+  void dispose() {
+    catalogue.watched.removeListener(_load);
+    super.dispose();
   }
 
   Future<void> _load() async {

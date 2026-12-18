@@ -78,6 +78,21 @@ class CatalogueApi {
   Future<TrailerLink> trailer(String titleId) async =>
       TrailerLink.fromJson(await _get('/titles/${_seg(titleId)}/trailer'));
 
+  // ---------------------------------------------------------------- playback (login + X-Profile-Id)
+
+  /// The main video. `402` when the plan / purchase doesn't cover it.
+  Future<PlayInfo> playTitle(String titleId) async => PlayInfo.fromJson(await _get('/titles/${_seg(titleId)}/play'));
+
+  Future<PlayInfo> playEpisode(String episodeId) async =>
+      PlayInfo.fromJson(await _get('/episodes/${_seg(episodeId)}/play'));
+
+  /// Every 60 s while the player is open.
+  Future<void> playbackHeartbeat(String sessionId) =>
+      _guard(() => _api.post('/playback/sessions/${_seg(sessionId)}/heartbeat', auth: true, headers: _headers));
+
+  /// When the player closes.
+  Future<void> endPlayback(String sessionId) => _rawDelete('/playback/sessions/${_seg(sessionId)}');
+
   Future<Person> person(String personId) async => Person.fromJson(await _get('/people/${_seg(personId)}'));
 
   Future<BrowseResult> browse(BrowseFilter filter, {int page = 1, int limit = 24}) async => BrowseResult.fromJson(

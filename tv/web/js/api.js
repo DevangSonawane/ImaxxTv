@@ -6,8 +6,8 @@
    window.IMAXX_CATALOG object (same shape) and Api.live becomes true, so views.js
    draws either source unchanged.
 
-   No sign-in on the web TV app yet, so only the logged-out calls are used
-   (general catalogue: home, title, episodes, similar, trailer, search). */
+   Browsing works signed out. Signing in (device code, approved on the phone) and picking
+   a profile adds playback, my list, continue watching, history and the age limit. */
 (function () {
   'use strict';
 
@@ -33,13 +33,48 @@
     return out.length ? '?' + out.join('&') : '';
   }
 
-  /* GET path → cb(err, data). err = { code, message, status }. */
-  function get(path, cb) {
+  /* ---- session: tokens + this TV's id, kept in localStorage ---- */
+
+  var KEY = 'imaxx.session';
+  var memory = null; // used when the TV blocks localStorage
+  var S = load(); // { deviceId, accessToken, refreshToken, user, profile }
+
+  function load() {
+    try { return JSON.parse(window.localStorage.getItem(KEY)) || {}; } catch (e) { return memory || {}; }
+  }
+  function store() {
+    memory = S;
+    try { window.localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* kept in memory */ }
+  }
+  function signedOut() {
+    S = { deviceId: S.deviceId };
+    store();
+  }
+
+  var NAMES = { tizen: 'Samsung TV', webos: 'LG TV', vidaa: 'VIDAA TV' };
+  function device() {
+    if (!S.deviceId) {
+      S.deviceId = 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, function () {
+        return Math.floor(Math.random() * 16).toString(16);
+      });
+      store();
+    }
+    // The API only takes TV platforms: a desktop browser (testing) counts as VIDAA.
+    var p = NAMES[window.Platform.name] ? window.Platform.name : 'vidaa';
+    return { deviceId: S.deviceId, platform: p, deviceName: NAMES[p], appVersion: '1.0.0' };
+  }
+
+  /* ---- requests: cb(err, data), err = { code, message, status, details } ---- */
+
+  function send(method, path, body, cb) {
     var x = new XMLHttpRequest();
     var done = false;
     function finish(err, data) { if (!done) { done = true; cb(err, data); } }
-    x.open('GET', BASE + path, true);
+    x.open(method, BASE + path, true);
     x.setRequestHeader('Accept', 'application/json');
+    if (body) x.setRequestHeader('Content-Type', 'application/json');
+    if (S.accessToken) x.setRequestHeader('Authorization', 'Bearer ' + S.accessToken);
+    if (S.accessToken && S.profile) x.setRequestHeader('X-Profile-Id', S.profile.id);
     x.timeout = 15000;
     x.onload = function () {
       var json = null;
@@ -50,7 +85,200 @@
     };
     x.onerror = function () { finish({ code: 'NETWORK_ERROR', message: 'Could not reach IMAXX TV.', status: 0 }); };
     x.ontimeout = function () { finish({ code: 'NETWORK_ERROR', message: 'The server took too long to respond.', status: 0 }); };
+    x.send(body ? JSON.stringify(body) : null);
+  }
+
+  var DEAD = ['UNAUTHORIZED', 'INVALID_TOKEN', 'SESSION_REVOKED', 'REFRESH_TOKEN_EXPIRED', 'INVALID_REFRESH_TOKEN'];
+  var waiting = null; // callbacks sharing one refresh: refresh tokens are single-use
+
+  function refresh(cb) {
+    if (waiting) { waiting.push(cb); return; }
+    waiting = [cb];
+    send('POST', '/auth/refresh', { refreshToken: S.refreshToken }, function (err, d) {
+      if (!err) { S.accessToken = d.accessToken; S.refreshToken = d.refreshToken || S.refreshToken; store(); }
+      var all = waiting;
+      waiting = null;
+      all.forEach(function (fn) { fn(err); });
+    });
+  }
+
+  /* send() plus: refresh once on TOKEN_EXPIRED, and tell the app when the sign-in is
+     gone (Api.onSignedOut) or the profile needs its PIN again (Api.onLocked). */
+  function request(method, path, body, cb) {
+    var token = S.accessToken;
+    function dead(err) {
+      if (token && S.accessToken) { signedOut(); if (Api.onSignedOut) Api.onSignedOut(); }
+      cb(err);
+    }
+    send(method, path, body, function (err, d) {
+      if (!err) return cb(null, d);
+      if (token && err.status === 401 && err.code === 'TOKEN_EXPIRED') {
+        refresh(function (e2) {
+          if (e2) return e2.code === 'NETWORK_ERROR' ? cb(e2) : dead(e2);
+          send(method, path, body, cb);
+        });
+        return;
+      }
+      if (token && err.status === 401 && DEAD.indexOf(err.code) >= 0) return dead(err);
+      if (err.code === 'PROFILE_LOCKED' && Api.onLocked && path.indexOf('/profiles') !== 0) Api.onLocked();
+      cb(err);
+    });
+  }
+
+  function get(path, cb) { request('GET', path, null, cb); }
+
+  /* ---- TV sign-in (device code) + profiles ---- */
+
+  var signTimer = null, signRun = 0;
+
+  /* on({ userCode, url }) with each new code, on({ error }), then on({ approved: true }). */
+  function startSignIn(on) {
+    stopSignIn();
+    var run = signRun;
+    send('POST', '/auth/device/code', { device: device() }, function (err, c) {
+      if (run !== signRun) return;
+      if (err) return on({ error: err.message });
+      var url = /\/\/(localhost|127\.0\.0\.1)/.test(c.verificationUrl || '') ? null : c.verificationUrl;
+      on({ userCode: c.userCode, url: url });
+      var until = new Date().getTime() + (c.expiresIn || 600) * 1000;
+      var every = (c.interval || 5) * 1000;
+      function next(ms) { signTimer = setTimeout(poll, ms); }
+      function poll() {
+        if (new Date().getTime() > until) return startSignIn(on);
+        send('POST', '/auth/device/token', { deviceCode: c.deviceCode }, function (e2, d) {
+          if (run !== signRun) return;
+          if (e2) {
+            if (e2.status === 429) return next((e2.details && e2.details.retryAfter * 1000) || every * 2);
+            if (e2.status === 0 || e2.status >= 500) return next(every);
+            return on({ error: e2.message });
+          }
+          if (d.status === 'expired') return startSignIn(on);
+          if (d.status !== 'approved') return next(every);
+          approved(d, on);
+        });
+      }
+      next(every);
+    });
+  }
+  function stopSignIn() { signRun++; clearTimeout(signTimer); }
+
+  function approved(d, on) {
+    // The tokens sit next to `status`, or in a nested object.
+    var t = d;
+    if (!t.accessToken) for (var k in d) if (d[k] && d[k].accessToken) t = d[k];
+    if (!t.accessToken) return on({ error: 'Sign-in failed. Please try again.' });
+    S.accessToken = t.accessToken;
+    S.refreshToken = t.refreshToken;
+    S.user = t.user || d.user || null;
+    S.profile = null;
+    store();
+    if (S.user) return on({ approved: true });
+    get('/me', function (err, u) { if (!err) { S.user = u; store(); } on({ approved: true }); });
+  }
+
+  function profiles(cb) { get('/profiles', function (err, d) { cb(err, err ? [] : d.profiles || []); }); }
+  function unlock(id, pin, cb) { request('POST', '/profiles/' + encodeURIComponent(id) + '/verify-pin', { pin: pin }, cb); }
+  /* Opens a profile (PROFILE_LOCKED if it needs the PIN first); every call then carries its id. */
+  function selectProfile(id, cb) {
+    get('/profiles/' + encodeURIComponent(id), function (err, p) {
+      if (!err) { S.profile = { id: p.id, name: p.name }; store(); }
+      cb(err);
+    });
+  }
+  function signOut(cb) { request('POST', '/auth/logout', null, function () { signedOut(); cb(); }); }
+
+  /* ---- my space ---- */
+
+  function cards(path, cb) {
+    get(path, function (err, d) { cb(err ? [] : ((d && d.items) || d || []).map(fromCard)); });
+  }
+  /* cb({ resume, list, history }) */
+  function mySpace(cb) {
+    var out = {}, left = 3;
+    function part(key) { return function (list) { out[key] = list; if (!--left) cb(out); }; }
+    cards('/me/continue-watching?limit=20', part('resume'));
+    cards('/me/watchlist?limit=40', part('list'));
+    cards('/me/history?limit=40', part('history'));
+  }
+  function toggleList(t, cb) {
+    request(t.inList ? 'DELETE' : 'PUT', '/me/watchlist/' + encodeURIComponent(t.id), null, function (err, d) {
+      if (!err) t.inList = !!d.inWatchlist;
+      cb(err, t.inList);
+    });
+  }
+
+  /* ---- playback ---- */
+
+  /* GET …/play → cb(err, source) for Player.open. [ep] = { id, label } for series; without
+     one a series plays the episode to resume, else its first. source null = nothing to play. */
+  function play(t, ep, cb) {
+    if (t.type === 'show' && !ep) {
+      loadTitle(t, function (err) {
+        if (err) return cb(err);
+        var r = t.resume, first = (t.episodeList || [])[0];
+        if (r && r.episodeId) ep = { id: r.episodeId, label: epLabel(r.seasonNumber, r.episodeNumber) };
+        else if (first) ep = { id: first.id, label: epLabel(t.season, first.episodeNumber) };
+        if (!ep) return cb(null, null);
+        play(t, ep, cb);
+      });
+      return;
+    }
+    var path = ep ? '/episodes/' + encodeURIComponent(ep.id) : '/titles/' + encodeURIComponent(t.id);
+    get(path + '/play', function (err, d) {
+      if (err) return cb(err);
+      var s = d.stream || d;
+      var at = d.resume ? d.resume.positionSeconds : d.resumePositionSeconds;
+      cb(null, {
+        title: t.title + (ep ? ' · ' + ep.label : ''),
+        src: s.hlsUrl,
+        startAt: at || 0,
+        titleId: t.id,
+        episodeId: ep ? ep.id : null,
+        sessionId: d.sessionId || (d.session && d.session.id) || s.sessionId || null,
+        subtitles: (d.subtitles || s.subtitles || []).filter(function (x) { return x.url; }),
+        reload: function (again) { play(t, ep, again); }
+      });
+    });
+  }
+
+  function epLabel(s, e) { return 'S' + s + ' E' + e; }
+  function nothing() { /* the next beat tries again */ }
+
+  /* Every ~15 s while playing, and on pause, seek and exit. */
+  function saveProgress(src, position, duration, cb) {
+    if (!src.titleId || !S.profile || !(duration > 0)) return cb && cb();
+    var body = { titleId: src.titleId, positionSeconds: Math.floor(position), durationSeconds: Math.floor(duration) };
+    if (src.episodeId) body.episodeId = src.episodeId;
+    request('PUT', '/me/progress', body, cb || nothing);
+  }
+  function sessionPath(src) { return '/playback/sessions/' + encodeURIComponent(src.sessionId); }
+  function heartbeat(src) { if (src.sessionId) request('POST', sessionPath(src) + '/heartbeat', null, nothing); }
+  function endSession(src) { if (src && src.sessionId) request('DELETE', sessionPath(src), null, nothing); }
+
+  /* A WebVTT file → cb([{ from, to, text }]). Drawn by player.js: old TV browsers are
+     unreliable with cross-origin <track> files. */
+  function subtitles(url, cb) {
+    var x = new XMLHttpRequest();
+    x.open('GET', url, true);
+    x.onload = function () { cb(x.status === 200 ? parseVtt(x.responseText) : []); };
+    x.onerror = function () { cb([]); };
     x.send();
+  }
+  function seconds(s) {
+    return s.trim().replace(',', '.').split(':').reduce(function (a, p) { return a * 60 + parseFloat(p); }, 0);
+  }
+  function parseVtt(text) {
+    var cues = [];
+    text.replace(/\r\n?/g, '\n').split(/\n\n+/).forEach(function (block) {
+      var lines = block.split('\n');
+      for (var i = 0; i < lines.length; i++) {
+        var m = /^\s*([\d:.,]+)\s*-->\s*([\d:.,]+)/.exec(lines[i]);
+        if (!m) continue;
+        cues.push({ from: seconds(m[1]), to: seconds(m[2]), text: lines.slice(i + 1).join('\n').replace(/<[^>]+>/g, '').trim() });
+        break;
+      }
+    });
+    return cues;
   }
 
   function runtime(sec) {
@@ -80,6 +308,8 @@
     t.bannerArt = c.imageUrl || c.bannerUrl || null;
     t.posterHasTitle = false;
     t.progress = c.resume ? (c.resume.progressPercent || 0) / 100 : 0;
+    t.resume = c.resume || null;
+    t.comingSoon = !!c.isComingSoon || (c.publishAt ? new Date(c.publishAt).getTime() > new Date().getTime() : false);
     t.rank = c.rank || null;
     t.trailer = null;
     t.palette = t.palette || PALETTES[hash(c.id) % PALETTES.length];
@@ -139,17 +369,25 @@
       t.director = directors.length ? directors.join(', ') : null;
       t.language = d.originalLanguage ? d.originalLanguage.name : '';
       t.hasTrailer = !!d.hasTrailer;
+      if (d.viewer) {
+        t.inList = !!d.viewer.inWatchlist;
+        t.resume = d.viewer.resume || null;
+      }
       t.seasonList = d.seasons || [];
       t.duration = t.type === 'show'
         ? (t.seasonList.length ? t.seasonList.length + (t.seasonList.length === 1 ? ' Season' : ' Seasons') : '')
         : (d.durationSeconds ? runtime(d.durationSeconds) : '');
       if (d.bannerUrl) t.landscapeArt = t.bannerArt = d.bannerUrl;
       if (t.type !== 'show' || !t.seasonList.length) return cb(null, t);
-      var n = t.seasonList[0].seasonNumber;
-      get('/titles/' + encodeURIComponent(t.slug) + '/seasons/' + n + '/episodes', function (e2, s) {
-        t.episodeList = e2 ? [] : (s.episodes || []);
-        cb(null, t);
-      });
+      loadSeason(t, (t.resume && t.resume.seasonNumber) || t.seasonList[0].seasonNumber, function () { cb(null, t); });
+    });
+  }
+
+  function loadSeason(t, n, cb) {
+    t.season = n;
+    get('/titles/' + encodeURIComponent(t.slug) + '/seasons/' + n + '/episodes', function (err, s) {
+      if (t.season === n) t.episodeList = err ? [] : (s.episodes || []);
+      cb();
     });
   }
 
@@ -161,10 +399,16 @@
     });
   }
 
-  /* GET /titles/{id}/trailer → cb(err, hlsUrl). Signed for 4 h: fetched fresh on each play. */
+  /* GET /titles/{id}/trailer → cb(err, source). Signed for 4 h: fetched fresh on each play. */
   function trailer(t, cb) {
     get('/titles/' + encodeURIComponent(t.id) + '/trailer', function (err, d) {
-      cb(err, d && d.hlsUrl);
+      if (err) return cb(err);
+      cb(null, {
+        title: t.title + ' · Trailer',
+        src: d.hlsUrl,
+        subtitles: (d.subtitles || []).filter(function (x) { return x.url; }),
+        reload: function (again) { trailer(t, again); }
+      });
     });
   }
 
@@ -177,12 +421,31 @@
     });
   }
 
-  window.Api = {
+  var Api = window.Api = {
     live: false,
+    onSignedOut: null,
+    onLocked: null,
+    user: function () { return S.accessToken ? S.user || {} : null; },
+    profile: function () { return S.accessToken ? S.profile || null : null; },
+    leaveProfile: function () { S.profile = null; store(); },
+    startSignIn: startSignIn,
+    stopSignIn: stopSignIn,
+    signOut: signOut,
+    profiles: profiles,
+    unlock: unlock,
+    selectProfile: selectProfile,
+    mySpace: mySpace,
+    toggleList: toggleList,
     loadHome: loadHome,
     loadTitle: loadTitle,
+    loadSeason: loadSeason,
     similar: similar,
+    play: play,
     trailer: trailer,
+    saveProgress: saveProgress,
+    heartbeat: heartbeat,
+    endSession: endSession,
+    subtitles: subtitles,
     search: search
   };
 })();

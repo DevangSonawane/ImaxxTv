@@ -6,7 +6,7 @@ import 'package:video_player/video_player.dart';
 
 import '../core/api/api_client.dart';
 import '../core/catalogue/catalogue_repository.dart';
-import '../core/player/video_source.dart';
+import '../core/player/playback_controller.dart';
 import '../data/mock_data.dart';
 import '../theme/app_theme.dart';
 import '../widgets/clip_gestures.dart';
@@ -33,8 +33,8 @@ Future<void> openTrailer(BuildContext context, Media m) async {
   }
 }
 
-/// Full-screen landscape player for a [PlaySource] (trailer now; the main video
-/// with the progress heartbeat once the playback API lands).
+/// Full-screen landscape player for a [PlaySource] (main video or trailer);
+/// playback state lives in [PlaybackController].
 /// Tap: show/hide controls · double-tap left/right: -/+10s · hold: 2x ·
 /// seek bar: tap or drag · buttons: play/pause, ±10s, mute, speed.
 class TrailerPlayerScreen extends StatefulWidget {
@@ -47,8 +47,8 @@ class TrailerPlayerScreen extends StatefulWidget {
 }
 
 class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
-  late final VideoPlayerController _v = videoControllerFor(widget.source);
-  late final ProgressReporter? _progress = catalogue.progressReporter(widget.source.progress);
+  late final PlaybackController _p = PlaybackController(widget.source);
+  VideoPlayerController get _v => _p.video;
   bool _chrome = true;
   bool _muted = false;
   double _speed = 1;
@@ -60,26 +60,15 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     super.initState();
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    _v.addListener(_tick);
-    _v.initialize().then(
-      (_) async {
-        if (!mounted) return;
-        final start = widget.source.startAt;
-        if (start != null && start > Duration.zero) await _v.seekTo(start);
-        _v.play();
-        _scheduleHide();
-      },
-      onError: (_) {
-        if (mounted) setState(() {});
-      },
-    );
+    _p.addListener(_tick);
+    _scheduleHide();
   }
 
   void _tick() {
     final playing = _v.value.isPlaying;
-    _progress?.update(_v.value.position, _v.value.duration, playing: playing);
-    // Bring the controls back when the trailer ends.
-    if (_wasPlaying && !playing && _v.value.position >= _v.value.duration) _chrome = true;
+    if (playing && !_wasPlaying) _scheduleHide();
+    // Bring the controls back when the video ends.
+    if (_wasPlaying && !playing && _p.atEnd) _chrome = true;
     _wasPlaying = playing;
     if (mounted) setState(() {});
   }
@@ -98,35 +87,62 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     _scheduleHide();
   }
 
-  void _skip(int s) {
-    final d = _v.value.duration;
-    var to = _v.value.position + Duration(seconds: s);
-    if (to < Duration.zero) to = Duration.zero;
-    if (to > d) to = d;
-    _v.seekTo(to).then((_) => _progress?.seeked());
-  }
-
-  void _togglePlay() {
-    if (_v.value.isPlaying) {
-      _v.pause();
-    } else {
-      if (_v.value.position >= _v.value.duration) _v.seekTo(Duration.zero);
-      _v.play();
-    }
-  }
-
   void _cycleSpeed() {
     const speeds = [1.0, 1.25, 1.5, 2.0, 0.75];
     _speed = speeds[(speeds.indexOf(_speed) + 1) % speeds.length];
     _v.setPlaybackSpeed(_speed);
   }
 
+  /// Audio & subtitles sheet.
+  Future<void> _pickTracks() => showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: AppColors.surface,
+    isScrollControlled: true,
+    builder: (sheet) {
+      Widget option(String label, bool selected, VoidCallback onTap) => ListTile(
+        dense: true,
+        title: Text(label, style: AppText.bodyStrong),
+        trailing: selected ? const Icon(Icons.check_rounded, color: AppColors.gold) : null,
+        onTap: () {
+          Navigator.pop(sheet);
+          onTap();
+        },
+      );
+      return SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * 0.8),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              if (_p.audioTracks.length > 1) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                  child: Text('Audio', style: AppText.h2),
+                ),
+                for (final (i, t) in _p.audioTracks.indexed)
+                  option(PlaybackController.audioLabel(t, i), t.isSelected, () => _p.selectAudio(t)),
+              ],
+              if (_p.source.subtitles.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                  child: Text('Subtitles', style: AppText.h2),
+                ),
+                option('Off', _p.subtitle == null, () => _p.selectSubtitle(null)),
+                for (final t in _p.source.subtitles)
+                  option(t.label, _p.subtitle?.url == t.url, () => _p.selectSubtitle(t)),
+              ],
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
   @override
   void dispose() {
     _hide?.cancel();
-    _v.removeListener(_tick);
-    _progress?.close();
-    _v.dispose();
+    _p.removeListener(_tick);
+    _p.dispose();
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -144,20 +160,39 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
           setState(() => _chrome = !_chrome);
           if (_chrome) _scheduleHide();
         },
-        onSkip: _skip,
+        onSkip: _p.skip,
         onHold: (on) => _v.setPlaybackSpeed(on ? 2 : _speed),
         child: Stack(
           fit: StackFit.expand,
           children: [
             Center(
-              child: v.hasError
-                  ? Text('This video could not be played.', style: AppText.body)
+              child: _p.error != null
+                  ? Text(_p.error!, style: AppText.body)
                   : v.isInitialized
                   ? AspectRatio(aspectRatio: v.aspectRatio, child: VideoPlayer(_v))
                   : const CircularProgressIndicator(color: AppColors.gold),
             ),
             if (v.isBuffering && v.isInitialized)
               const Center(child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2.5)),
+            if (v.caption.text.isNotEmpty)
+              Positioned(
+                left: 40,
+                right: 40,
+                bottom: _chrome ? 72 : 24,
+                child: Center(
+                  child: ColoredBox(
+                    color: Colors.black54,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      child: Text(
+                        v.caption.text,
+                        textAlign: TextAlign.center,
+                        style: AppText.bodyStrong.copyWith(fontSize: 18),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             AnimatedOpacity(
               opacity: _chrome ? 1 : 0,
               duration: const Duration(milliseconds: 200),
@@ -188,6 +223,12 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                 Expanded(
                   child: Text(widget.source.label, style: AppText.h2, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
+                if (_p.hasTrackOptions)
+                  IconButton(
+                    tooltip: 'Audio & subtitles',
+                    icon: const Icon(Icons.subtitles_outlined),
+                    onPressed: _pickTracks,
+                  ),
                 TextButton(
                   onPressed: () => _poke(_cycleSpeed),
                   child: Text('${_speed}x', style: AppText.bodyStrong),
@@ -208,19 +249,19 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                 IconButton(
                   iconSize: 40,
                   icon: const Icon(Icons.replay_10_rounded),
-                  onPressed: () => _poke(() => _skip(-10)),
+                  onPressed: () => _poke(() => _p.skip(-10)),
                 ),
                 const SizedBox(width: 36),
                 IconButton(
                   iconSize: 64,
                   icon: Icon(v.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                  onPressed: () => _poke(_togglePlay),
+                  onPressed: () => _poke(_p.togglePlay),
                 ),
                 const SizedBox(width: 36),
                 IconButton(
                   iconSize: 40,
                   icon: const Icon(Icons.forward_10_rounded),
-                  onPressed: () => _poke(() => _skip(10)),
+                  onPressed: () => _poke(() => _p.skip(10)),
                 ),
               ],
             ),
@@ -244,9 +285,9 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
   }
 }
 
-/// What every "Play" does. API titles: the main video once the playback API
-/// (Part 8) lands, the trailer until then. Bundled titles: the trailer if
-/// bundled, else its Shorts in the IMAXX MINI player, else a notice.
+/// What every "Play" does. API titles: the main video from the resume point (a
+/// title the plan doesn't cover shows the API's paywall message). Bundled titles:
+/// the trailer if bundled, else its Shorts in the IMAXX MINI player, else a notice.
 Future<void> playTitle(BuildContext context, Media m, {Episode? episode}) async {
   final nav = Navigator.of(context);
   PlaySource? src;
@@ -256,7 +297,7 @@ Future<void> playTitle(BuildContext context, Media m, {Episode? episode}) async 
     if (context.mounted) _notice(context, e.message);
     return;
   }
-  if (!context.mounted) return;
+  if (!context.mounted) return catalogue.discard(src);
   if (src != null) {
     await nav.push(
       MaterialPageRoute(
