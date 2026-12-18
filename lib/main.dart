@@ -7,9 +7,21 @@ import 'screens/profiles/whos_watching_screen.dart';
 import 'screens/root_shell.dart';
 import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
+import 'ui/tv/tv_app.dart';
+import 'ui/tv/tv_platform.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Android TV / Google TV / Fire TV get the big-screen UI from the same APK.
+  if (await TvPlatform.isBigScreen()) {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    session.restore();
+    runApp(const TvApp());
+    return;
+  }
+
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(AppTheme.overlayStyle);
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);

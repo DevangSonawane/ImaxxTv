@@ -46,3 +46,12 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# TV apps: media is copied in by tool/sync_tv_assets.sh
+/tv/web/media/
+/tv/web/dist/
+/tv/apple/ImaxxTV/Media/
+/tv/apple/build/
+/tv/roku/source/config.brs
+/tv/roku/source/catalog.json
+/tv/roku/out/

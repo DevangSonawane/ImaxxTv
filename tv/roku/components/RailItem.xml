@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One card in a RowList / grid: key art, with the title drawn when the art has none. -->
+<component name="RailItem" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="onContent"/>
+        <field id="width" type="float" onChange="onSize"/>
+        <field id="height" type="float" onChange="onSize"/>
+        <field id="focusPercent" type="float"/>
+    </interface>
+    <script type="text/brightscript" uri="RailItem.brs"/>
+    <children>
+        <Rectangle id="bg" color="0x1F1F23FF"/>
+        <Poster id="art" loadDisplayMode="scaleToZoom"/>
+        <Rectangle id="shade" color="0x000000AA" visible="false"/>
+        <Label id="label" color="0xF5F5F4FF" wrap="true" maxLines="2" visible="false">
+            <Font role="font" uri="font:BoldSystemFontFile" size="22"/>
+        </Label>
+        <Rectangle id="progressTrack" color="0xFFFFFF3D" height="6" visible="false"/>
+        <Rectangle id="progressFill" color="0xF2C14EFF" height="6" visible="false"/>
+    </children>
+</component>

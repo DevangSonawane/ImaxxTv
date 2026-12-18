@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  IMAXX for Roku (SceneGraph, 1920×1080). Same screens as the other TV apps:
+  Home (hero follows focus + rails), Details, Player, Search, My Space, Account.
+  Remote: arrows · OK · Back · ▶‖ plays the focused title straight away.
+-->
+<component name="MainScene" extends="Scene">
+    <script type="text/brightscript" uri="MainScene.brs"/>
+    <script type="text/brightscript" uri="pkg:/source/config.brs"/>
+    <children>
+        <Rectangle id="bg" width="1920" height="1080" color="0x0F0F11FF"/>
+        <Poster id="backdrop" translation="[540, 0]" width="1380" height="810" loadDisplayMode="scaleToZoom"/>
+        <Poster uri="pkg:/images/fade_left.png" width="1920" height="1080"/>
+        <Poster uri="pkg:/images/fade_bottom.png" width="1920" height="1080"/>
+
+        <!-- Top navigation -->
+        <Group id="nav" translation="[96, 54]">
+            <Poster uri="pkg:/images/wordmark.png" width="155" height="44"/>
+            <Rectangle id="navHighlight" color="0xF2C14EFF" height="52" visible="false"/>
+            <Group id="tabs" translation="[220, 6]"/>
+        </Group>
+
+        <!-- Home -->
+        <Group id="homePage">
+            <Group id="hero" translation="[96, 190]">
+                <Label id="heroKicker" text="IMAXX ORIGINAL" color="0xF2C14EFF">
+                    <Font role="font" uri="font:BoldSystemFontFile" size="20"/>
+                </Label>
+                <Label id="heroTitle" translation="[0, 34]" width="1000" color="0xF5F5F4FF">
+                    <Font role="font" uri="font:BoldSystemFontFile" size="64"/>
+                </Label>
+                <Label id="heroMeta" translation="[0, 118]" width="1000" color="0xA6A6ACFF">
+                    <Font role="font" uri="font:MediumSystemFontFile" size="24"/>
+                </Label>
+                <Label id="heroSynopsis" translation="[0, 164]" width="820" wrap="true" maxLines="3" color="0xA6A6ACFF">
+                    <Font role="font" uri="font:SystemFontFile" size="24"/>
+                </Label>
+                <Label id="heroHint" translation="[0, 290]" text="OK  details      ▶‖  play trailer" color="0x6C6C73FF">
+                    <Font role="font" uri="font:SystemFontFile" size="20"/>
+                </Label>
+            </Group>
+            <RowList id="rails" translation="[96, 560]" itemComponentName="RailItem"
+                     itemSize="[1824, 460]" numRows="2" itemSpacing="[0, 20]"
+                     rowItemSpacing="[[24, 0]]" showRowLabel="[true]" rowLabelOffset="[[0, 14]]"
+                     rowLabelColor="0xF5F5F4FF" focusBitmapUri="pkg:/images/focus_ring.9.png"
+                     rowFocusAnimationStyle="floatingFocus" vertFocusAnimationStyle="fixedFocusWrap"
+                     drawFocusFeedback="true"/>
+        </Group>
+
+        <!-- Search -->
+        <Group id="searchPage" visible="false">
+            <MiniKeyboard id="keyboard" translation="[96, 170]"/>
+            <PosterGrid id="searchGrid" translation="[720, 170]" basePosterSize="[220, 330]"
+                        itemSpacing="[24, 24]" numColumns="4" numRows="2" posterDisplayMode="scaleToZoom"
+                        focusBitmapUri="pkg:/images/focus_ring.9.png"/>
+        </Group>
+
+        <!-- My Space -->
+        <Group id="mylistPage" visible="false">
+            <Label text="My Space" translation="[96, 170]" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="40"/>
+            </Label>
+            <RowList id="mylistRails" translation="[96, 250]" itemComponentName="RailItem"
+                     itemSize="[1824, 400]" numRows="2" itemSpacing="[0, 20]"
+                     rowItemSpacing="[[24, 0]]" showRowLabel="[true]" rowLabelOffset="[[0, 14]]"
+                     rowLabelColor="0xF5F5F4FF" focusBitmapUri="pkg:/images/focus_ring.9.png"
+                     rowFocusAnimationStyle="floatingFocus" vertFocusAnimationStyle="fixedFocusWrap"/>
+        </Group>
+
+        <!-- Account / TV sign-in -->
+        <Group id="accountPage" visible="false" translation="[96, 220]">
+            <Label text="Sign in with your phone" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="56"/>
+            </Label>
+            <Label text="1.  Open the IMAXX app on your phone" translation="[0, 110]" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+            </Label>
+            <Label text="2.  Go to Account → Sign in on TV" translation="[0, 160]" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+            </Label>
+            <Label text="3.  Enter this code" translation="[0, 210]" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+            </Label>
+            <Label id="tvCode" translation="[0, 290]" color="0xF2C14EFF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="96"/>
+            </Label>
+            <Label text="Placeholder code — waiting for the TV sign-in API." translation="[0, 430]" color="0xA6A6ACFF">
+                <Font role="font" uri="font:SystemFontFile" size="20"/>
+            </Label>
+        </Group>
+
+        <!-- Details -->
+        <Group id="detailsPage" visible="false" translation="[96, 120]">
+            <Label id="dKicker" text="IMAXX ORIGINAL" color="0xF2C14EFF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="20"/>
+            </Label>
+            <Label id="dTitle" translation="[0, 34]" width="1100" wrap="true" maxLines="2" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="64"/>
+            </Label>
+            <Label id="dMeta" translation="[0, 190]" width="1000" color="0xA6A6ACFF">
+                <Font role="font" uri="font:MediumSystemFontFile" size="24"/>
+            </Label>
+            <Label id="dSynopsis" translation="[0, 240]" width="900" wrap="true" maxLines="5" color="0xA6A6ACFF">
+                <Font role="font" uri="font:SystemFontFile" size="24"/>
+            </Label>
+            <Label id="dCast" translation="[0, 430]" width="900" wrap="true" maxLines="3" color="0xA6A6ACFF">
+                <Font role="font" uri="font:SystemFontFile" size="20"/>
+            </Label>
+            <ButtonGroup id="dButtons" translation="[0, 560]" minWidth="360"
+                         textColor="0xF5F5F4FF" focusedTextColor="0x1A1405FF"
+                         focusBitmapUri="pkg:/images/focus_ring.9.png"/>
+        </Group>
+
+        <Video id="player" width="1920" height="1080" visible="false"/>
+    </children>
+</component>

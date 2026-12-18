@@ -1,0 +1,156 @@
+/* IMAXX web TV — laid out at 1920×1080 and scaled to the screen by app.js.
+   Colours/sizes match shared/design-tokens.json and lib/ui/tv/tv_theme.dart. */
+:root {
+  --bg: #0F0F11;
+  --surface: #1F1F23;
+  --gold: #F2C14E;
+  --gold-light: #FFE29A;
+  --gold-deep: #C08A1E;
+  --on-gold: #1A1405;
+  --text: #F5F5F4;
+  --muted: #A6A6AC;
+  --dim: #6C6C73;
+  --safe-x: 96px;
+  --safe-y: 54px;
+  --gold-grad: linear-gradient(135deg, #FFE29A 0%, #F2C14E 45%, #C08A1E 100%);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); }
+body { font-family: Inter, "Samsung One", "LG Smart UI", Roboto, Arial, sans-serif; color: var(--text); }
+
+#stage {
+  position: absolute; left: 0; top: 0;
+  width: 1920px; height: 1080px; overflow: hidden;
+  transform-origin: 0 0; background: var(--bg);
+}
+
+/* Backdrop that follows the focused title */
+#backdrop { position: absolute; inset: 0; left: 0; top: 0; right: 0; bottom: 0; }
+#backdrop .art {
+  position: absolute; right: 0; top: 0; width: 1380px; height: 810px;
+  background-size: cover; background-position: center; transition: opacity .4s;
+}
+#backdrop .fade-left {
+  position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+  background: linear-gradient(90deg, var(--bg) 30%, rgba(15,15,17,.9) 50%, rgba(15,15,17,0) 80%);
+}
+#backdrop .fade-bottom {
+  position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+  background: linear-gradient(180deg, rgba(15,15,17,0) 45%, var(--bg) 78%);
+}
+
+/* Top navigation */
+#nav {
+  position: absolute; left: 0; top: 0; right: 0; height: 130px; z-index: 5;
+  display: flex; align-items: center; padding: var(--safe-y) var(--safe-x) 0;
+  background: linear-gradient(180deg, rgba(15,15,17,.95) 40%, rgba(15,15,17,0));
+}
+#nav .wordmark { height: 44px; margin-right: 64px; }
+#nav .tab {
+  font-size: 24px; font-weight: 600; color: var(--muted);
+  padding: 10px 24px; margin-right: 12px; border-radius: 30px;
+}
+#nav .tab.active { color: var(--text); box-shadow: inset 0 -3px 0 var(--gold); }
+#nav .tab.focused { background: var(--gold-grad); color: var(--on-gold); box-shadow: none; }
+
+/* Page scroller */
+#page { position: absolute; left: 0; top: 130px; right: 0; bottom: 0; overflow: hidden; }
+#page .scroller { position: absolute; left: 0; right: 0; top: 0; transition: transform .25s ease-out; padding-bottom: 120px; }
+
+/* Hero info */
+.hero { height: 560px; padding: 40px var(--safe-x) 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.hero .inner { width: 820px; }
+.kicker { font-size: 20px; color: var(--gold); letter-spacing: 4px; font-weight: 600; margin-bottom: 8px; }
+.display { font-size: 64px; font-weight: 800; line-height: 1.05; }
+.meta { font-size: 24px; font-weight: 600; color: var(--muted); margin-top: 16px; }
+.body { font-size: 24px; color: var(--muted); line-height: 1.45; margin-top: 16px;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.caption { font-size: 20px; color: var(--muted); margin-top: 12px; }
+.buttons { display: flex; margin-top: 32px; }
+
+.btn {
+  display: flex; align-items: center; font-size: 24px; font-weight: 700;
+  padding: 18px 36px; margin-right: 20px; border-radius: 40px;
+  background: rgba(255,255,255,.14); color: var(--text);
+  transition: transform .14s;
+}
+.btn .icon { font-size: 28px; margin-right: 12px; }
+.btn.focused { background: var(--gold-grad); color: var(--on-gold); transform: scale(1.06); }
+
+/* Rails */
+.rail { margin-top: 24px; }
+.rail h2 { font-size: 30px; font-weight: 700; padding-left: var(--safe-x); margin-bottom: 12px; }
+.rail .track-wrap { overflow: hidden; padding: 16px 0; }
+.rail .track { display: flex; padding: 0 var(--safe-x); transition: transform .22s ease-out; }
+
+.card {
+  position: relative; flex: 0 0 auto; margin-right: 24px; border-radius: 12px;
+  border: 4px solid transparent; transition: transform .16s, border-color .16s, box-shadow .16s;
+}
+.card .img { width: 100%; height: 100%; border-radius: 8px; background-size: cover; background-position: center; position: relative; overflow: hidden; }
+.card .title {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 14px 12px; font-size: 22px; font-weight: 600;
+  background: linear-gradient(180deg, rgba(0,0,0,0), rgba(0,0,0,.8));
+}
+.card .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(255,255,255,.24); }
+.card .progress i { display: block; height: 100%; background: var(--gold); }
+.card.focused { transform: scale(1.08); border-color: var(--gold); box-shadow: 0 0 28px rgba(242,193,78,.35); z-index: 2; }
+
+.card.poster { width: 228px; height: 338px; }
+.card.large { width: 288px; height: 428px; }
+.card.wide { width: 408px; height: 233px; }
+.rank { flex: 0 0 auto; width: 110px; font-size: 180px; font-weight: 900; line-height: .9; color: transparent;
+  -webkit-text-stroke: 4px var(--dim); align-self: flex-end; text-align: right; margin-right: 4px; }
+
+/* Details */
+.details { padding: 60px var(--safe-x) 0; }
+.details .inner { width: 900px; }
+
+/* Search */
+.search { display: flex; padding: 40px 0 0 var(--safe-x); height: 100%; }
+.search .kb { width: 600px; flex: 0 0 auto; }
+.search .query { width: 584px; height: 72px; padding: 0 20px; display: flex; align-items: center;
+  border-bottom: 3px solid rgba(242,193,78,.6); font-size: 30px; font-weight: 700; margin-bottom: 24px; }
+.search .query.empty { font-size: 24px; font-weight: 400; color: var(--muted); }
+.search .keys { display: flex; flex-wrap: wrap; width: 600px; }
+.key { width: 88px; height: 64px; margin: 0 8px 8px 0; display: flex; align-items: center; justify-content: center;
+  background: var(--surface); border-radius: 8px; font-size: 24px; font-weight: 600; border: 3px solid transparent; }
+.key.focused { border-color: var(--gold); transform: scale(1.12); }
+.key.wide { width: 240px; } .key.mid { width: 160px; } .key.small { width: 120px; }
+
+.search .results-page .card { margin-bottom: 24px; }
+.empty-msg { font-size: 24px; color: var(--muted); padding-top: 20px; }
+
+/* Sign in */
+.signin { display: flex; align-items: center; padding: 40px var(--safe-x); height: 100%; }
+.signin .steps { flex: 1; }
+.signin .step { font-size: 30px; font-weight: 700; margin-top: 16px; }
+.code { display: flex; margin-top: 40px; }
+.code span { width: 96px; height: 120px; margin-right: 16px; display: flex; align-items: center; justify-content: center;
+  font-size: 64px; font-weight: 800; color: var(--gold); background: var(--surface); border: 3px solid var(--gold); border-radius: 16px; }
+.signin .logo { width: 420px; }
+
+/* Player */
+#player { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #000; z-index: 20; display: none; }
+#player.open { display: block; }
+#player video { width: 100%; height: 100%; }
+#player .chrome { position: absolute; left: 0; top: 0; right: 0; bottom: 0; padding: var(--safe-y) var(--safe-x);
+  display: flex; flex-direction: column; transition: opacity .25s;
+  background: linear-gradient(180deg, rgba(0,0,0,.66), rgba(0,0,0,0) 25%, rgba(0,0,0,0) 60%, rgba(0,0,0,.86)); }
+#player .chrome.hidden { opacity: 0; }
+#player .ptitle { font-size: 40px; font-weight: 800; }
+#player .bar { margin-top: auto; display: flex; align-items: center; font-size: 24px; font-weight: 600; }
+#player .state { font-size: 48px; width: 64px; }
+#player .track { flex: 1; height: 10px; margin: 0 24px; background: rgba(255,255,255,.24); border-radius: 6px; overflow: hidden; }
+#player .track i { display: block; height: 100%; width: 0; background: var(--gold); }
+#player .hint { font-size: 20px; color: var(--muted); margin-top: 16px; }
+
+/* Toast */
+#overlay .toast { position: absolute; left: 50%; bottom: 80px; transform: translateX(-50%); z-index: 30;
+  background: var(--surface); padding: 20px 36px; border-radius: 16px; font-size: 24px; font-weight: 600; }
+
+/* Positioning context for focus.js offset math */
+.rail, .track, .hero, .details, .vrow, .search .results .scroller { position: relative; }
+.search .results-page { flex: 1; position: relative; overflow: hidden; height: 100%; }
+.search .results-page .scroller { display: flex; flex-wrap: wrap; align-content: flex-start; padding: 12px var(--safe-x) 120px 24px; }

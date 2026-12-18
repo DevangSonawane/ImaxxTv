@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, height=1080, user-scalable=no">
+  <title>IMAXX TV</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<!--
+  IMAXX web TV app — one codebase for Samsung Tizen, LG webOS and VIDAA.
+  Plain ES5/ES2015 JavaScript, no build step: older TV browsers (Tizen 3 /
+  webOS 3, ~Chromium 47) must run it. Data: media/catalog.js (tool/sync_tv_assets.sh).
+-->
+<body>
+  <div id="stage">
+    <div id="backdrop"><div class="art"></div><div class="fade-left"></div><div class="fade-bottom"></div></div>
+    <header id="nav">
+      <img class="wordmark" src="media/brand/wordmark_tv.png" alt="IMAXX TV">
+      <div class="tab focusable" data-tab="home">Home</div>
+      <div class="tab focusable" data-tab="search">Search</div>
+      <div class="tab focusable" data-tab="mylist">My Space</div>
+      <div class="tab focusable" data-tab="account">Account</div>
+    </header>
+    <main id="page"></main>
+    <div id="overlay"></div>
+  </div>
+
+  <script src="media/catalog.js"></script>
+  <script src="js/platform.js"></script>
+  <script src="js/focus.js"></script>
+  <script src="js/views.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

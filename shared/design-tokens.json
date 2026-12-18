@@ -1,0 +1,33 @@
+{
+  "colors": {
+    "bg": "#0F0F11",
+    "bgElevated": "#17171A",
+    "surface": "#1F1F23",
+    "surfaceHigh": "#2A2A2F",
+    "gold": "#F2C14E",
+    "goldLight": "#FFE29A",
+    "goldDeep": "#C08A1E",
+    "onGold": "#1A1405",
+    "text": "#F5F5F4",
+    "textMuted": "#A6A6AC",
+    "textDim": "#6C6C73",
+    "live": "#E5484D"
+  },
+  "font": "Inter",
+  "tv": {
+    "safeX": 96,
+    "safeY": 54,
+    "display": 64,
+    "h1": 40,
+    "h2": 30,
+    "railTitle": 30,
+    "body": 24,
+    "caption": 20,
+    "posterW": 220,
+    "posterH": 330,
+    "wideW": 400,
+    "wideH": 225,
+    "gap": 24,
+    "focusScale": 1.08
+  }
+}
