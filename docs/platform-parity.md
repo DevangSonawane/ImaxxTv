@@ -78,17 +78,25 @@ One row per feature. When you add or change a feature on mobile, update its row 
 | F11 | Edit profile | `screens/profiles/edit_profile_screen.dart` | 🟡 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Could be phone-only in v1 — ❓ decide |
 | F12 | Profile PIN / parental PIN | `profiles/pin_sheet.dart`, `account/parental_pin_screen.dart` | 🟡 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Remote number keys + on-screen keypad |
 | F13 | World switcher (TV world ↔ Bites) | `widgets/world_switcher.dart` | 🟡 | ❓ | ❓ | ❓ | ❓ | ❓ | Depends on Bites decision (F18) |
-| F14 | TV world — Home (hero + rails) | `screens/tv/tv_home_screen.dart`, `widgets/rails.dart` | 🟡 mock data | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | Focusable rails, auto-scroll to focused card, hero updates on focus. Avoid heavy blur (`dart:ui`) on low-end TVs |
-| F15 | Details page | `screens/details_screen.dart` | 🟡 mock data | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | Play / Resume / Trailer / My List as focusable buttons |
-| F16 | Video / trailer player | `screens/trailer_player_screen.dart` (`video_player`) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | Remote: OK = play/pause, ←/→ = seek, Back = exit. Needs HLS/DASH + DRM (§4) |
+| F14 | TV world — Home (hero + rails) | `screens/tv/tv_home_screen.dart`, `widgets/rails.dart` → `core/catalogue/` (`GET /home?platform=`) | 🟡 API (bundled fallback) | 🟡 API | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | Rows drawn generically from `/home` (`hero_banner`, `continue_watching`, `top10`, poster / landscape). Phone sends `platform=mobile`, Flutter TV `tv`; web/Apple/Roku send `tv` logged out (no personal rows until TV sign-in). Shows/Movies/Kids chips → `page=series/movies/kids` (phone only). Avoid heavy blur (`dart:ui`) on low-end TVs |
+| F15 | Details page | `screens/details_screen.dart` (`GET /titles/{slug}`, `…/seasons/{n}/episodes`, `…/similar`); coming-soon titles show "Coming soon" instead of Play; release date, audio/subtitle languages, writers/music, category chips (→ browse) | 🟡 API | 🟡 API (episodes, seasons, my list) | 🟡 API (episodes, no seasons picker) | 🟡 same | 🟡 API (first season) | 🟡 API (no episodes list), not run | Play / Resume / Trailer / My List as focusable buttons; seasons + episodes row; More like this. Age-limit 404 shows "not available". Cast → actor page only on phone (F24) |
+| F16 | Video / trailer player | `screens/trailer_player_screen.dart`, `core/player/video_source.dart` | 🟡 HLS trailer | 🟡 HLS trailer | 🟡 HLS trailer | 🟡 HLS trailer | 🟡 HLS trailer | 🟡 HLS trailer, not run | Trailers: signed HLS from `GET /titles/{id}/trailer` (4 h, re-fetched each play). **Main video waits for Part 8 (playback API)**: Play opens the trailer until then. Remote: OK = play/pause, ←/→ = seek, Back = exit. DRM still open (§4) |
 | F17 | Clips (vertical swipe videos) | `screens/clips/clips_screen.dart`, `widgets/clip_gestures.dart` | 🟡 mock data | ❓ | ❓ | ❓ | ❓ | ❓ | Swipe-based. Options: ➖ on TV in v1, or ↑/↓ remote navigation in a 9:16 frame |
 | F18 | Bites world — home + player | `screens/bites/*` | 🟡 mock data | ❓ | ❓ | ❓ | ❓ | ❓ | Same question as Clips |
-| F19 | Search | `screens/search_screen.dart` | 🟡 mock data | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | On-screen keyboard grid; voice search on ATV/FTV/TVOS later |
-| F20 | My Space (my list, history) | `screens/my_space_screen.dart` | 🟡 mock data | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | "Continue watching" rail must sync across devices (backend) |
+| F19 | Search | `screens/search_screen.dart` (`GET /search`, `/search/suggest`) | 🟡 API | 🟡 API | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | Phone: type-ahead (250 ms) + submit, "Cast & crew" row, filter chips (type / genre / language / year) on results, paging, 429 message. TVs: on-screen keyboard → `/search` after a pause (no suggest/people row). Voice search on ATV/FTV/TVOS later |
+| F20 | My Space (my list, continue watching, history) | `screens/my_space_screen.dart` (`/me/watchlist`, `/me/continue-watching`, `/me/history`, `/me/recommendations`), `screens/me_list_screen.dart` (paged "See all"; history shows "Watched"; long-press removes) | 🟡 API | 🟡 API | ⬜ | ⬜ | ⬜ | ⬜ | Needs login + `X-Profile-Id`. Web/Apple/Roku have no sign-in yet (F8), so they show "Sign in to see your list" once the API is live. Cross-device resume works through the heartbeat (F25) |
 | F21 | Account | `screens/account/account_screen.dart` | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | TV v1: view plan, switch profile, sign out. Rest on phone |
 | F22 | Sign out / session restore | `core/auth/session.dart` | 🟡 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Secure storage differs per TV OS |
+| F23 | Browse grid ("See all", category / genre / language) | `screens/browse_screen.dart` (`GET /browse`, `/categories`, `/genres`, `/languages`), `widgets/filter_bar.dart` (type / genre / language / year + sort) | 🟡 API | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Phone: Categories chip → category grid, sort, paging. TV: needs a focusable grid page + category menu in the nav |
+| F24 | Actor / crew page | `screens/person_screen.dart` (`GET /people/{id}`) | 🟡 API | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Opened from cast names and search "Cast & crew". TV: needs focusable cast row on details + person page |
+| F25 | Player progress heartbeat (`PUT /me/progress`) | `core/catalogue/catalogue_repository.dart` `ProgressReporter`, wired in both Flutter players | 🟡 ready, idle | 🟡 ready, idle | ⬜ | ⬜ | ⬜ | ⬜ | Every 15 s + pause/seek/exit, only for the **main video** (not trailers) — so it starts sending with Part 8. Web/Apple/Roku need TV sign-in + the same heartbeat in their players |
+| F26 | Age limit + kids home | API side (`X-Profile-Id`), `core/catalogue/catalogue_api.dart` | 🟡 | 🟡 | ⬜ | ⬜ | ⬜ | ⬜ | Server filters by the profile's `maxAgeRating`; kids profiles get the kids home. Web/Apple/Roku are logged out → general catalogue until TV sign-in + profile pick exist |
+| F27 | Locked profile mid-session (`403 PROFILE_LOCKED` → PIN → `verify-pin` → retry) | `core/catalogue/catalogue_api.dart` (`onProfileLocked`), `main.dart` | 🟡 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | One PIN prompt shared by parallel calls; cancel → Who's watching. TV: needs a remote-friendly PIN pad on the big screen (Android TV/Fire TV currently shows the error). Web/Apple/Roku: needs S16 first |
 
-TV 🟡 above = v1 built on that platform with mock data (see §1 for how far each platform is verified).
+TV 🟡 above = v1 built on that platform (see §1 for how far each platform is verified). "API" = reads the Catalogue API
+(CATALOGUE_API.md, `lib/core/catalogue/` · `tv/web/js/api.js` · `tv/apple/ImaxxTV/Catalog.swift` · `tv/roku/components/CatalogueTask.*`)
+and falls back to the bundled catalogue while the API has no published titles (staging had none on 2026-12-18, so the API path is
+only covered by tests: `test/catalogue_test.dart` for Flutter, a fake-XHR run for web; Apple builds; Roku not compiled).
 TV v1 does **not** include yet: splash, profiles / PIN, Bites, Clips, world switcher, password/OTP sign-in.
 
 TV code locations per feature: Flutter `lib/ui/tv/screens/` · web `tv/web/js/views.js` · Apple `tv/apple/ImaxxTV/Screens.swift` · Roku `tv/roku/components/MainScene.*`.
@@ -106,18 +114,22 @@ TV code locations per feature: Flutter `lib/ui/tv/screens/` · web `tv/web/js/vi
 | # | Item | Why | Status |
 |---|---|---|---|
 | S1 | Split code into `lib/core/` (API, auth, models, repositories, player logic) + `lib/ui/mobile/` + `lib/ui/tv/` | TV UI reuses all logic; only the UI layer differs | 🟡 `lib/ui/tv/` exists; phone screens still in `lib/screens/` |
-| S2 | Move screens off `data/mock_data.dart` onto repositories backed by the API | Every non-Flutter TV app (webOS, tvOS, Roku) can only use the API — mock data won't exist there | ⬜ |
+| S2 | Move screens off `data/mock_data.dart` onto repositories backed by the API | Every non-Flutter TV app (webOS, tvOS, Roku) can only use the API — mock data won't exist there | 🟡 TV world catalogue on `core/catalogue/CatalogueRepository` (bundled data only as fallback); Bites / Clips still mock (no API yet) |
 | S3 | Create `ios/` platform | Not present yet | ⬜ |
 | S4 | Keep actions separate from gestures (a tap, a swipe and a remote key call the same function) | So TV can trigger every action without gestures | ⬜ |
 | S5 | Device-type detection (`isBigScreen`) + routing to `ui/tv` | One APK serves phone and Android TV/Fire TV | ✅ `lib/ui/tv/tv_platform.dart` + `MainActivity.kt` channel |
 | S6 | Shared design tokens (colors, type, spacing) exported as JSON | So the web, tvOS and Roku apps match the Flutter app | ✅ `shared/design-tokens.json` |
 | S7 | Backend: TV code login (create code, poll, approve) | F8/F9 | 🟡 approve endpoint exists |
 | S8 | Backend: 16:9 hero art, title logos, TV banners per title | TV layouts need landscape artwork | ⬜ |
-| S9 | Backend: continue-watching / watch-progress sync | Cross-device resume | ⬜ |
+| S9 | Backend: continue-watching / watch-progress sync | Cross-device resume | ✅ API has `PUT /me/progress`, `/me/continue-watching`; app side F25 |
 | S10 | Backend: device list + concurrent-stream limit | Many TVs per account | ⬜ |
 | S11 | Analytics events identical across platforms (same event names) | Compare platforms fairly | ⬜ |
 | S12 | Shared catalogue export for non-Flutter TV apps | Same content everywhere until the API serves it | ✅ `tool/export_shared_test.dart` → `shared/catalog.json` |
-| S13 | Media hosting for Roku/VIDAA (they stream art + video from a URL) | Roku packages can't bundle media; VIDAA apps are hosted | ⬜ dev uses a local server |
+| S13 | Media hosting for Roku/VIDAA (they stream art + video from a URL) | Roku packages can't bundle media; VIDAA apps are hosted | 🟡 API titles use CDN image + HLS URLs; bundled fallback still uses a local server |
+| S14 | Backend: CORS for the web TV app | The API sends no `Access-Control-Allow-Origin`, so VIDAA (hosted) and browser testing can't read it; check Tizen/webOS packaged origins too | ⬜ |
+| S15 | Backend: the playback API (Part 8: `/titles/{id}/play`, episode playback) | Play currently opens the trailer everywhere; the heartbeat (F25) only runs for the main video | ⬜ |
+| S16 | TV sign-in + profile pick on web / Apple / Roku | Without it those apps can only call the logged-out catalogue: no my list, continue watching, history, age limit, kids home | ⬜ (needs S7) |
+| S17 | Backend: catalogue content on staging | Staging returns no titles / home rows, so every app shows the bundled fallback | ⬜ |
 
 ---
 
@@ -181,3 +193,5 @@ TV code locations per feature: Flutter `lib/ui/tv/screens/` · web `tv/web/js/vi
 |---|---|---|---|
 | 2026-12-18 | Tracker created | all | F1–F22 |
 | 2026-12-18 | TV v1 built: Home, Details, Player, Search, My Space, TV sign-in (placeholder code) for Android TV/Fire TV (Flutter), Samsung/LG/VIDAA (`tv/web`), Apple TV (`tv/apple`), Roku (`tv/roku`); shared catalogue + tokens export | ATV FTV TIZ WOS VDA TVOS ROKU | F8 F14–F16 F19–F21, S1 S5 S6 S12 S13 |
+| 2026-12-18 | Catalogue API (CATALOGUE_API.md) wired end to end: home rows, title page + seasons/episodes, similar, HLS trailers, search + suggest, browse grid, actor page, my list, continue watching, history, recommendations, progress heartbeat (ready for Part 8). Bundled catalogue kept as fallback | AND IOS ATV FTV TIZ WOS VDA TVOS ROKU | F14–F16 F19 F20 F23–F26, S2 S9 S13–S17 |
+| 2026-12-18 | Catalogue API gaps closed (phone): PROFILE_LOCKED PIN + retry, browse/search filters from `/genres` + `/languages`, paged My List / History with "Watched", recommendations row (`basedOn`), coming-soon titles, extra title-page info. Backend request for TV drafted | ATV FTV TIZ WOS VDA TVOS ROKU | F15 F19 F20 F23 F27 |

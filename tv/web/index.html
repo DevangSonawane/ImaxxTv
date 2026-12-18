@@ -9,7 +9,8 @@
 <!--
   IMAXX web TV app — one codebase for Samsung Tizen, LG webOS and VIDAA.
   Plain ES5/ES2015 JavaScript, no build step: older TV browsers (Tizen 3 /
-  webOS 3, ~Chromium 47) must run it. Data: media/catalog.js (tool/sync_tv_assets.sh).
+  webOS 3, ~Chromium 47) must run it. Data: the Catalogue API (js/api.js), with
+  media/catalog.js (tool/sync_tv_assets.sh) as the fallback until the API has titles.
 -->
 <body>
   <div id="stage">
@@ -26,6 +27,7 @@
   </div>
 
   <script src="media/catalog.js"></script>
+  <script src="js/api.js"></script>
   <script src="js/platform.js"></script>
   <script src="js/focus.js"></script>
   <script src="js/views.js"></script>

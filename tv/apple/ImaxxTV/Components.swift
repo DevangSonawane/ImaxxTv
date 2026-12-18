@@ -13,9 +13,7 @@ struct ArtView: View {
             LinearGradient(
                 colors: [Color(hex: title.palette.a), Color(hex: title.palette.b)],
                 startPoint: .topLeading, endPoint: .bottomTrailing)
-            if let img = Media.image(path) {
-                Image(uiImage: img).resizable().scaledToFill()
-            }
+            ArtImage(path: path)
             if needsTitle {
                 LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom)
                 Text(title.title)
@@ -70,7 +68,7 @@ struct RailView: View {
                         ForEach(Array(items.enumerated()), id: \.offset) { i, t in
                             HStack(alignment: .bottom, spacing: 4) {
                                 if style == "top10" {
-                                    Text("\(i + 1)")
+                                    Text("\(t.rank ?? i + 1)")
                                         .font(.system(size: 160, weight: .black))
                                         .foregroundStyle(Theme.dim)
                                 }
@@ -111,6 +109,21 @@ struct GoldButton: View {
             Label(label, systemImage: systemImage)
                 .font(.system(size: 26, weight: .bold))
                 .padding(.horizontal, 12)
+        }
+    }
+}
+
+/// A bundled image, or an API image URL (AsyncImage) — nothing while it loads.
+struct ArtImage: View {
+    let path: String?
+
+    var body: some View {
+        if Media.isRemote(path), let url = URL(string: path!) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
+            }
+        } else if let img = Media.image(path) {
+            Image(uiImage: img).resizable().scaledToFill()
         }
     }
 }

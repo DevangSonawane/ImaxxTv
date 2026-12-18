@@ -4,28 +4,51 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
+import '../core/api/api_client.dart';
+import '../core/catalogue/catalogue_repository.dart';
+import '../core/player/video_source.dart';
 import '../data/mock_data.dart';
 import '../theme/app_theme.dart';
 import '../widgets/clip_gestures.dart';
 import 'bites/bites_player_screen.dart';
 
-Future<void> openTrailer(BuildContext context, Media m) {
-  return Navigator.of(context).push(MaterialPageRoute(builder: (_) => TrailerPlayerScreen(media: m)));
+void _notice(BuildContext context, String text) => ScaffoldMessenger.maybeOf(context)
+  ?..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(content: Text(text)));
+
+/// Opens the title's trailer: bundled asset, or the API's signed HLS link.
+Future<void> openTrailer(BuildContext context, Media m) async {
+  final nav = Navigator.of(context);
+  try {
+    final src = await catalogue.trailer(m);
+    if (!context.mounted) return;
+    if (src == null) return _notice(context, 'No trailer for ${m.title} yet');
+    await nav.push(
+      MaterialPageRoute(
+        builder: (_) => TrailerPlayerScreen(media: m, source: src),
+      ),
+    );
+  } on ApiException catch (e) {
+    if (context.mounted) _notice(context, e.message);
+  }
 }
 
-/// Full-screen landscape player for a title's bundled trailer.
+/// Full-screen landscape player for a [PlaySource] (trailer now; the main video
+/// with the progress heartbeat once the playback API lands).
 /// Tap: show/hide controls · double-tap left/right: -/+10s · hold: 2x ·
 /// seek bar: tap or drag · buttons: play/pause, ±10s, mute, speed.
 class TrailerPlayerScreen extends StatefulWidget {
-  const TrailerPlayerScreen({super.key, required this.media});
+  const TrailerPlayerScreen({super.key, required this.media, required this.source});
   final Media media;
+  final PlaySource source;
 
   @override
   State<TrailerPlayerScreen> createState() => _TrailerPlayerScreenState();
 }
 
 class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
-  late final VideoPlayerController _v = VideoPlayerController.asset(widget.media.trailer!);
+  late final VideoPlayerController _v = videoControllerFor(widget.source);
+  late final ProgressReporter? _progress = catalogue.progressReporter(widget.source.progress);
   bool _chrome = true;
   bool _muted = false;
   double _speed = 1;
@@ -38,15 +61,23 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _v.addListener(_tick);
-    _v.initialize().then((_) {
-      if (!mounted) return;
-      _v.play();
-      _scheduleHide();
-    });
+    _v.initialize().then(
+      (_) async {
+        if (!mounted) return;
+        final start = widget.source.startAt;
+        if (start != null && start > Duration.zero) await _v.seekTo(start);
+        _v.play();
+        _scheduleHide();
+      },
+      onError: (_) {
+        if (mounted) setState(() {});
+      },
+    );
   }
 
   void _tick() {
     final playing = _v.value.isPlaying;
+    _progress?.update(_v.value.position, _v.value.duration, playing: playing);
     // Bring the controls back when the trailer ends.
     if (_wasPlaying && !playing && _v.value.position >= _v.value.duration) _chrome = true;
     _wasPlaying = playing;
@@ -72,7 +103,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     var to = _v.value.position + Duration(seconds: s);
     if (to < Duration.zero) to = Duration.zero;
     if (to > d) to = d;
-    _v.seekTo(to);
+    _v.seekTo(to).then((_) => _progress?.seeked());
   }
 
   void _togglePlay() {
@@ -94,6 +125,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
   void dispose() {
     _hide?.cancel();
     _v.removeListener(_tick);
+    _progress?.close();
     _v.dispose();
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -118,7 +150,9 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
           fit: StackFit.expand,
           children: [
             Center(
-              child: v.isInitialized
+              child: v.hasError
+                  ? Text('This video could not be played.', style: AppText.body)
+                  : v.isInitialized
                   ? AspectRatio(aspectRatio: v.aspectRatio, child: VideoPlayer(_v))
                   : const CircularProgressIndicator(color: AppColors.gold),
             ),
@@ -152,12 +186,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
               children: [
                 IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
                 Expanded(
-                  child: Text(
-                    '${widget.media.title} · Trailer',
-                    style: AppText.h2,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  child: Text(widget.source.label, style: AppText.h2, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
                 TextButton(
                   onPressed: () => _poke(_cycleSpeed),
@@ -215,20 +244,33 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
   }
 }
 
-/// What every "Play" does until full episodes come from the API: the title's
-/// trailer if bundled, else its Shorts in the IMAXX MINI player, else a notice.
-void playTitle(BuildContext context, Media m) {
-  if (m.trailer != null) {
-    openTrailer(context, m);
+/// What every "Play" does. API titles: the main video once the playback API
+/// (Part 8) lands, the trailer until then. Bundled titles: the trailer if
+/// bundled, else its Shorts in the IMAXX MINI player, else a notice.
+Future<void> playTitle(BuildContext context, Media m, {Episode? episode}) async {
+  final nav = Navigator.of(context);
+  PlaySource? src;
+  try {
+    src = await catalogue.play(m, episode: episode);
+  } on ApiException catch (e) {
+    if (context.mounted) _notice(context, e.message);
     return;
   }
-  final titleId = m.id.split('-clip-').first;
-  final shorts = bitesCatalog.where((b) => b.id.startsWith('$titleId-clip-')).toList();
+  if (!context.mounted) return;
+  if (src != null) {
+    await nav.push(
+      MaterialPageRoute(
+        builder: (_) => TrailerPlayerScreen(media: m, source: src!),
+      ),
+    );
+    return;
+  }
+  final shorts = m.fromApi
+      ? const <Media>[]
+      : bitesCatalog.where((b) => b.id.startsWith('${m.titleId}-clip-')).toList();
   if (shorts.isNotEmpty) {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => BitesPlayerScreen(items: shorts, initial: 0)));
+    await nav.push(MaterialPageRoute(builder: (_) => BitesPlayerScreen(items: shorts, initial: 0)));
     return;
   }
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text('${m.title} is coming soon to IMAXX TV')));
+  _notice(context, '${m.title} is coming soon to IMAXX TV');
 }

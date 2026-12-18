@@ -6,6 +6,7 @@ browsers (Tizen 3 / webOS 3, ≈ Chromium 47). Same screens as the Flutter TV ap
 
 | File | What |
 |---|---|
+| `js/api.js` | Catalogue API client (XHR): home, title page, episodes, similar, trailer, search |
 | `js/platform.js` | Detects Tizen / webOS / VIDAA, maps remote key codes, exit behaviour |
 | `js/focus.js` | Spatial navigation (arrow keys → nearest focusable), rail + page scrolling |
 | `js/views.js` | HTML for each page from the shared catalogue |
@@ -30,6 +31,10 @@ tv/web/scripts/package.sh vidaa   # VIDAA (hosted)
 ```
 
 ## Not done yet
-- Catalogue comes from `media/catalog.js` (exported mock data), not the API.
-- Player plays bundled MP4s; needs HLS/DASH + DRM (AVPlay on Tizen, Shaka elsewhere).
+- Catalogue: `js/api.js` reads the Catalogue API and falls back to `media/catalog.js` while the API
+  has no published titles. In a desktop browser the API is blocked by CORS (it sends no
+  `Access-Control-Allow-Origin`), so you'll see the bundled catalogue there until the backend allows the TV origins.
+- My Space / My List (`/me/…`) need the TV sign-in first.
+- Player plays bundled MP4s and the API's HLS trailers; main video waits for the playback API (Part 8);
+  DRM still needed (AVPlay on Tizen, Shaka elsewhere).
 - TV sign-in shows a placeholder code until the backend has the TV code endpoints.

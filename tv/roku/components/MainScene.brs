@@ -1,6 +1,7 @@
 ' IMAXX for Roku — scene logic: catalogue, pages, focus, keys.
-' Catalogue: pkg:/source/catalog.json (shared/catalog.json, copied by tool/sync_tv_assets.sh).
-' Media (art + trailers): MediaBase() from source/config.brs.
+' Catalogue: the Catalogue API (CatalogueTask, ApiBase() in source/config.brs) once it has
+' published titles; until then pkg:/source/catalog.json (shared/catalog.json, copied by
+' tool/sync_tv_assets.sh). Bundled media (art + trailers): MediaBase() from source/config.brs.
 
 sub init()
     m.catalog = ParseJson(ReadAsciiFile("pkg:/source/catalog.json"))
@@ -11,6 +12,9 @@ sub init()
     m.navIndex = 0
     m.detailsId = invalid
     m.returnFocus = invalid
+    m.live = false          ' true once the API catalogue replaced the bundled one
+    m.tasks = []            ' running CatalogueTasks (kept alive until they answer)
+    m.searchSeq = 0
 
     m.backdrop = m.top.findNode("backdrop")
     m.rails = m.top.findNode("rails")
@@ -37,6 +41,201 @@ sub init()
 
     showTab(0)
     m.rails.setFocus(true)
+
+    ' Ask the API for the TV home (bundled rows stay if it has no titles or is unreachable).
+    apiGet("home", "/home?page=home&platform=tv", {})
+end sub
+
+' ---------- Catalogue API ----------
+
+sub apiGet(kind as String, path as String, extra as Object)
+    req = { kind: kind, path: path }
+    req.Append(extra)
+    t = CreateObject("roSGNode", "CatalogueTask")
+    t.request = req
+    t.observeField("response", "onApi")
+    m.tasks.Push(t)
+    t.control = "RUN"
+end sub
+
+function enc(s as String) as String
+    return CreateObject("roUrlTransfer").Escape(s)
+end function
+
+sub onApi(msg as Object)
+    task = msg.getRoSGNode()
+    res = msg.getData()
+    for i = 0 to m.tasks.Count() - 1
+        if m.tasks[i].isSameNode(task)
+            m.tasks.Delete(i)
+            exit for
+        end if
+    end for
+    if res = invalid then return
+    if res.kind = "home" then onApiHome(res)
+    if res.kind = "browse" then onApiBrowse(res)
+    if res.kind = "title" then onApiTitle(res)
+    if res.kind = "trailer" then onApiTrailer(res)
+    if res.kind = "search" then onApiSearch(res)
+end sub
+
+' API title card → the bundled catalogue's title shape.
+function fromCard(c as Object) as Object
+    ratings = { U: "U", UA7: "U/A 7+", UA13: "U/A 13+", UA16: "U/A 16+", A: "A" }
+    t = m.catalog.titles[c.id]
+    if t = invalid then t = {}
+    t.id = c.id
+    t.slug = c.slug
+    if t.slug = invalid then t.slug = c.id
+    t.fromApi = true
+    t.title = c.title
+    t.type = "movie"
+    if c.type = "series" then t.type = "show"
+    t.year = 0
+    if c.releaseYear <> invalid then t.year = c.releaseYear
+    t.rating = ""
+    if c.ageRating <> invalid and ratings[c.ageRating] <> invalid then t.rating = ratings[c.ageRating]
+    if t.duration = invalid then t.duration = ""
+    if t.language = invalid then t.language = ""
+    if t.genres = invalid then t.genres = []
+    if t.starring = invalid then t.starring = []
+    if t.synopsis = invalid then t.synopsis = c.shortSynopsis
+    if t.synopsis = invalid then t.synopsis = ""
+    t.original = false
+    t.posterHasTitle = false
+    t.trailer = invalid
+    t.portraitArt = c.posterUrl
+    t.landscapeArt = c.imageUrl
+    if t.landscapeArt = invalid then t.landscapeArt = c.thumbnailUrl
+    if t.landscapeArt = invalid then t.landscapeArt = c.bannerUrl
+    t.progress = 0
+    if c.resume <> invalid and c.resume.progressPercent <> invalid then t.progress = c.resume.progressPercent / 100
+    m.catalog.titles[c.id] = t
+    return t
+end function
+
+function railStyle(r as Object) as String
+    if r.type = "continue_watching" then return "continue"
+    if r.type = "top10" or r.cardStyle = "numbered" then return "top10"
+    if r.cardStyle = "landscape" then return "wide"
+    return "poster"
+end function
+
+sub useApiCatalog(hero as Object, rails as Object)
+    m.catalog.hero = hero
+    m.catalog.rails = rails
+    m.live = true
+    buildHome()
+    buildMyList()
+    updateSearch()
+end sub
+
+sub onApiHome(res as Object)
+    if not res.ok then return
+    hero = []
+    rails = []
+    for each r in res.data.rows
+        ids = []
+        for each c in r.items
+            ids.Push(fromCard(c).id)
+        end for
+        if ids.Count() > 0
+            if r.type = "hero_banner"
+                hero.Append(ids)
+            else
+                t = r.title
+                if t = invalid then t = ""
+                rails.Push({ title: t, style: railStyle(r), items: ids })
+            end if
+        end if
+    end for
+    if rails.Count() = 0 and hero.Count() = 0
+        ' No home rows yet: the newest published titles, if any.
+        apiGet("browse", "/browse?limit=24", {})
+        return
+    end if
+    if hero.Count() = 0 then hero = rails[0].items
+    useApiCatalog(hero, rails)
+end sub
+
+sub onApiBrowse(res as Object)
+    if not res.ok or res.data.items = invalid or res.data.items.Count() = 0 then return
+    ids = []
+    for each c in res.data.items
+        ids.Push(fromCard(c).id)
+    end for
+    useApiCatalog(ids, [{ title: "New on IMAXX", style: "poster", items: ids }])
+end sub
+
+sub onApiTitle(res as Object)
+    t = title(res.request.id)
+    if t = invalid then return
+    if not res.ok
+        if res.error.code = "TITLE_NOT_FOUND" then t.error = "This title isn't available." else t.error = res.error.message
+    else
+        d = res.data
+        if d.synopsis <> invalid then t.synopsis = d.synopsis
+        t.genres = []
+        if d.genres <> invalid
+            for each g in d.genres
+                t.genres.Push(g.name)
+            end for
+        end if
+        t.starring = []
+        if d.cast <> invalid
+            for each c in d.cast
+                t.starring.Push(c.name)
+            end for
+        end if
+        t.director = invalid
+        if d.crew <> invalid
+            for each c in d.crew
+                if c.role = "director" then t.director = c.name
+            end for
+        end if
+        if d.originalLanguage <> invalid then t.language = d.originalLanguage.name
+        t.hasTrailer = (d.hasTrailer = true)
+        if d.bannerUrl <> invalid then t.landscapeArt = d.bannerUrl
+        if t.type = "show"
+            n = 0
+            if d.seasons <> invalid then n = d.seasons.Count()
+            if n = 1
+                t.duration = "1 Season"
+            else if n > 1
+                t.duration = n.ToStr() + " Seasons"
+            end if
+        else if d.durationSeconds <> invalid
+            s = d.durationSeconds
+            if s >= 3600
+                t.duration = Int(s / 3600).ToStr() + "h " + Int((s mod 3600) / 60).ToStr() + "m"
+            else
+                t.duration = Int(s / 60).ToStr() + "m"
+            end if
+        end if
+    end if
+    m.catalog.titles[t.id] = t
+    if m.area = "details" and m.detailsId = t.id then fillDetails(t)
+end sub
+
+sub onApiTrailer(res as Object)
+    t = title(res.request.id)
+    if t = invalid then return
+    if not res.ok or res.data.hlsUrl = invalid
+        if m.area = "details" then m.top.findNode("dCast").text = t.title + " is coming soon to IMAXX TV"
+        return
+    end if
+    startPlayer(res.data.hlsUrl, t.title + " · Trailer", "hls")
+end sub
+
+sub onApiSearch(res as Object)
+    if res.request.seq <> m.searchSeq then return   ' an older query
+    root = CreateObject("roSGNode", "ContentNode")
+    if res.ok
+        for each c in res.data.items
+            makeItem(root, fromCard(c), true)
+        end for
+    end if
+    m.searchGrid.content = root
 end sub
 
 ' ---------- data ----------
@@ -47,7 +246,24 @@ end function
 
 function mediaUrl(path as Dynamic) as String
     if path = invalid then return ""
+    if Left(path, 4) = "http" then return path   ' API image / video URL
     return MediaBase() + path
+end function
+
+' "2015   U/A 13+   2h 43m", skipping what isn't known.
+function metaLine(parts as Object) as String
+    out = ""
+    for each p in parts
+        s = p
+        if type(p) = "roInt" or type(p) = "roInteger" or type(p) = "Integer"
+            if p > 0 then s = p.ToStr() else s = ""
+        end if
+        if s <> invalid and s <> ""
+            if out <> "" then out = out + "   "
+            out = out + s
+        end if
+    end for
+    return out
 end function
 
 function artPath(t as Object, portrait as Boolean) as Dynamic
@@ -104,6 +320,11 @@ sub buildHome()
 end sub
 
 sub buildMyList()
+    if m.live
+        ' TODO(api): /me/watchlist, /me/continue-watching, /me/history need the TV sign-in + a profile.
+        fillRows(m.mylistRails, [])
+        return
+    end if
     cont = []
     mine = []
     for each id in m.catalog.titles
@@ -208,7 +429,7 @@ sub showHero(t as Object)
             genres = genres + t.genres[i]
         end if
     end for
-    m.top.findNode("heroMeta").text = t.year.ToStr() + "   " + t.rating + "   " + t.duration + "   " + genres
+    m.top.findNode("heroMeta").text = metaLine([t.year, t.rating, t.duration, genres])
     m.top.findNode("heroSynopsis").text = t.synopsis
 end sub
 
@@ -247,11 +468,22 @@ end sub
 ' ---------- search ----------
 
 sub updateSearch()
+    if m.live
+        ' GET /search (2+ characters); stale answers are dropped by seq.
+        m.searchSeq = m.searchSeq + 1
+        q = m.keyboard.text.Trim()
+        if Len(q) < 2
+            m.searchGrid.content = CreateObject("roSGNode", "ContentNode")
+            return
+        end if
+        apiGet("search", "/search?limit=40&q=" + enc(Left(q, 100)), { seq: m.searchSeq })
+        return
+    end if
     q = LCase(m.keyboard.text)
     root = CreateObject("roSGNode", "ContentNode")
     for each id in m.catalog.titles
         t = m.catalog.titles[id]
-        if matches(t, q) then makeItem(root, t, true)
+        if t.fromApi <> true and matches(t, q) then makeItem(root, t, true)
     end for
     m.searchGrid.content = root
 end sub
@@ -285,31 +517,55 @@ sub openDetails(id as Dynamic, from as Object)
     m.top.findNode(m.pages[m.tab]).visible = false
     m.top.findNode("nav").visible = false
     m.backdrop.visible = true
-    m.backdrop.uri = mediaUrl(t.landscapeArt)
+    fillDetails(t)
+    m.top.findNode("detailsPage").visible = true
+    m.dButtons.setFocus(true)
+    ' API titles: fill in the title page (GET /titles/{slug}).
+    if t.fromApi = true then apiGet("title", "/titles/" + enc(t.slug), { id: t.id })
+end sub
 
+function sameList(a as Dynamic, b as Object) as Boolean
+    if a = invalid or a.Count() <> b.Count() then return false
+    for i = 0 to b.Count() - 1
+        if a[i] <> b[i] then return false
+    end for
+    return true
+end function
+
+sub fillDetails(t as Object)
+    m.backdrop.uri = mediaUrl(t.landscapeArt)
     m.top.findNode("dKicker").visible = (t.original = true)
     m.top.findNode("dTitle").text = t.title
-    m.top.findNode("dMeta").text = t.year.ToStr() + "   " + t.rating + "   " + t.duration + "   " + t.language
+    m.top.findNode("dMeta").text = metaLine([t.year, t.rating, t.duration, t.language])
     m.top.findNode("dSynopsis").text = t.synopsis
-    cast = "Starring: "
-    for i = 0 to t.starring.Count() - 1
-        if i > 0 then cast = cast + ", "
-        cast = cast + t.starring[i]
-    end for
+    cast = ""
+    if t.starring.Count() > 0
+        cast = "Starring: "
+        for i = 0 to t.starring.Count() - 1
+            if i > 0 then cast = cast + ", "
+            cast = cast + t.starring[i]
+        end for
+    end if
     if t.director <> invalid then cast = cast + Chr(10) + "Director: " + t.director
+    if t.error <> invalid then cast = t.error
     m.top.findNode("dCast").text = cast
 
     buttons = []
     m.detailButtons = []
-    if t.trailer <> invalid
-        if t.progress > 0 then buttons.Push("Resume") else buttons.Push("Play Trailer")
+    if t.trailer <> invalid or t.fromApi = true
+        if t.fromApi = true
+            buttons.Push("Play")
+        else if t.progress > 0
+            buttons.Push("Resume")
+        else
+            buttons.Push("Play Trailer")
+        end if
         m.detailButtons.Push("play")
     end if
     buttons.Push("My List")
     m.detailButtons.Push("mylist")
-    m.dButtons.buttons = buttons
-    m.top.findNode("detailsPage").visible = true
-    m.dButtons.setFocus(true)
+    ' Only reset the buttons when they change, so focus isn't lost on refresh.
+    if not sameList(m.dButtons.buttons, buttons) then m.dButtons.buttons = buttons
 end sub
 
 sub closeDetails()
@@ -332,14 +588,24 @@ end sub
 
 ' ---------- player ----------
 
-' TODO(video): HLS + PlayReady/Widevine DRM (docs/platform-parity.md §4).
+' Bundled MP4 trailers, or the API's signed HLS trailer link. The main video needs the
+' playback API (Part 8). TODO(video): PlayReady/Widevine DRM (docs/platform-parity.md §4).
 sub play(t as Object)
-    if t = invalid or t.trailer = invalid then return
+    if t = invalid then return
+    if t.fromApi = true
+        apiGet("trailer", "/titles/" + enc(t.id) + "/trailer", { id: t.id })
+        return
+    end if
+    if t.trailer = invalid then return
+    startPlayer(mediaUrl(t.trailer), t.title, "mp4")
+end sub
+
+sub startPlayer(url as String, label as String, format as String)
     m.playReturnArea = m.area
     c = CreateObject("roSGNode", "ContentNode")
-    c.url = mediaUrl(t.trailer)
-    c.title = t.title
-    c.streamFormat = "mp4"
+    c.url = url
+    c.title = label
+    c.streamFormat = format
     m.player.content = c
     m.player.visible = true
     m.player.control = "play"

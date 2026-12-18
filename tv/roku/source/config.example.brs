@@ -6,3 +6,8 @@
 function MediaBase() as String
     return "http://192.168.1.10:8766/media/"
 end function
+
+' Catalogue API (CATALOGUE_API.md). Staging by default.
+function ApiBase() as String
+    return "https://imaxx-api-746079734000.asia-south1.run.app/api/v1"
+end function

@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../core/api/api_client.dart';
+import '../core/catalogue/catalogue_repository.dart';
 import '../data/mock_data.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/poster_art.dart';
 import '../widgets/rails.dart';
+import 'browse_screen.dart';
+import 'person_screen.dart';
 import 'trailer_player_screen.dart';
 
 class DetailsScreen extends StatefulWidget {
@@ -17,15 +21,115 @@ class DetailsScreen extends StatefulWidget {
 
 class _DetailsScreenState extends State<DetailsScreen> {
   int _tab = 0;
-  bool _inList = false;
+  late TitleView _view = TitleView(media: widget.media);
+  String? _error;
+  List<Media> _similar = const [];
+  int _season = 1;
+  List<Episode>? _episodes;
+  bool _episodesFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  /// `GET /titles/{slug}` → episodes of the first season and "More like this".
+  Future<void> _load() async {
+    try {
+      final v = await catalogue.title(widget.media);
+      if (!mounted) return;
+      setState(() {
+        _view = v;
+        _error = null;
+        final r = v.resume?.seasonNumber;
+        _season = r ?? (v.seasons.isEmpty ? 1 : v.seasons.first.seasonNumber);
+      });
+      if (v.media.isShow) _loadEpisodes();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.code == 'TITLE_NOT_FOUND' ? 'This title isn\'t available.' : e.message);
+    }
+    try {
+      final sim = await catalogue.similar(_view.media);
+      if (mounted) setState(() => _similar = sim);
+    } on ApiException catch (_) {}
+  }
+
+  Future<void> _loadEpisodes() async {
+    setState(() {
+      _episodes = null;
+      _episodesFailed = false;
+    });
+    final season = _season;
+    try {
+      final eps = await catalogue.episodes(_view.media, season);
+      if (mounted && season == _season) setState(() => _episodes = eps);
+    } on ApiException catch (_) {
+      if (mounted) setState(() => _episodesFailed = true);
+    }
+  }
+
+  void _pickSeason() async {
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final s in _view.seasons)
+              ListTile(
+                title: Text(s.label, style: s.seasonNumber == _season ? AppText.h2 : AppText.bodyStrong),
+                subtitle: Text('${s.episodeCount} episodes', style: AppText.caption),
+                onTap: () => Navigator.pop(sheet, s.seasonNumber),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || picked == _season) return;
+    setState(() => _season = picked);
+    _loadEpisodes();
+  }
+
+  /// Badges from the title's playback info (bundled titles keep the marketing ones).
+  List<String> get _qualityBoxes {
+    final d = _view.detail;
+    if (d == null) return const ['4K', 'Dolby'];
+    final res = d.playback?.resolutions ?? const [];
+    return [
+      if (res.contains('2160p')) '4K' else if (res.contains('1080p') || res.contains('720p')) 'HD',
+      if ((d.playback?.subtitles ?? const []).isNotEmpty) 'CC',
+    ];
+  }
+
+  String? get _accessLine {
+    final a = _view.detail?.access;
+    if (a == null) return null;
+    final parts = [
+      if (a.types.contains('free')) 'Free to watch',
+      if (a.types.contains('subscription')) 'Included with subscription',
+      if (a.types.contains('rent') && a.rentPrice != null)
+        'Rent ₹${a.rentPrice}${a.rentWindowHours == null ? '' : ' · ${a.rentWindowHours} h'}',
+      if (a.types.contains('buy') && a.buyPrice != null) 'Buy ₹${a.buyPrice}',
+    ];
+    return parts.isEmpty ? null : parts.join('  ·  ');
+  }
 
   @override
   Widget build(BuildContext context) {
-    final m = widget.media;
+    final m = _view.media;
+    final d = _view.detail;
     final top = MediaQuery.paddingOf(context).top;
     final tabs = [if (m.isShow) 'Episodes', 'More Like This', 'Trailers & More'];
-    final extras = extrasByTitle[m.id.split('-clip-').first] ?? const <Extra>[];
-    final similar = tvCatalog.where((t) => t.id != m.id).toList();
+    if (_tab >= tabs.length) _tab = 0;
+    final extras = m.fromApi
+        ? [if (m.hasTrailer == true) const Extra('', 'Official Trailer', playable: true)]
+        : extrasByTitle[m.titleId] ?? const <Extra>[];
+    final similar = _similar;
+    final hasTrailer = m.fromApi ? m.hasTrailer == true : m.trailer != null;
+    final access = _accessLine;
 
     return Scaffold(
       body: CustomScrollView(
@@ -93,38 +197,58 @@ class _DetailsScreenState extends State<DetailsScreen> {
                 const SizedBox(height: 4),
                 Text(m.title, style: AppText.display),
                 const SizedBox(height: 10),
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text('${m.year}', style: AppText.caption),
-                    const SizedBox(width: 10),
-                    _box(m.rating),
-                    const SizedBox(width: 10),
-                    Text(m.duration, style: AppText.caption),
-                    const SizedBox(width: 10),
-                    _box('4K'),
-                    const SizedBox(width: 6),
-                    _box('Dolby'),
+                    if (m.year > 0) Text('${m.year}', style: AppText.caption),
+                    if (m.rating.isNotEmpty) _box(m.rating),
+                    if (m.duration.isNotEmpty) Text(m.duration, style: AppText.caption),
+                    if (m.language.isNotEmpty && m.fromApi) Text(m.language, style: AppText.caption),
+                    for (final b in _qualityBoxes) _box(b),
                   ],
                 ),
-                if (m.rank != null || m.seed % 2 == 0) ...[
+                if (m.rank != null) ...[
                   const SizedBox(height: 10),
                   Row(
                     children: [
                       const GoldBadge('TOP 10'),
                       const SizedBox(width: 8),
-                      Text('#${m.seed % 10 + 1} in ${m.isShow ? 'Shows' : 'Movies'} Today', style: AppText.bodyStrong),
+                      Text('#${m.rank} in India Today', style: AppText.bodyStrong),
                     ],
                   ),
                 ],
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!, style: AppText.bodyStrong.copyWith(color: AppColors.live)),
+                ],
+                if (access != null) ...[
+                  const SizedBox(height: 10),
+                  Text(access, style: AppText.caption.copyWith(color: AppColors.gold)),
+                ],
                 const SizedBox(height: 16),
                 CtaButton(
-                  label: m.isShow ? 'Play S1 E1' : 'Play',
-                  icon: Icons.play_arrow_rounded,
+                  label: _view.playLabel,
+                  icon: _view.isComingSoon ? Icons.schedule_rounded : Icons.play_arrow_rounded,
                   height: 46,
-                  onTap: () => playTitle(context, m),
+                  primary: !_view.isComingSoon,
+                  onTap: _view.isComingSoon ? null : () => playTitle(context, m),
                 ),
+                if ((_view.resume?.fraction ?? 0) > 0) ...[
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(
+                      value: _view.resume!.fraction,
+                      minHeight: 3,
+                      backgroundColor: AppColors.surfaceHigh,
+                      color: AppColors.gold,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
-                if (m.trailer != null)
+                if (hasTrailer)
                   CtaButton(
                     label: 'Watch Trailer',
                     icon: Icons.movie_outlined,
@@ -132,29 +256,44 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     height: 46,
                     onTap: () => openTrailer(context, m),
                   )
-                else
+                else if (d == null || d.downloadsAllowed)
                   CtaButton(label: 'Download', icon: Icons.download_rounded, primary: false, height: 46),
                 const SizedBox(height: 16),
                 Text(m.description, style: AppText.body.copyWith(color: AppColors.text)),
+                if (d != null && d.contentWarnings.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text('Contains: ${d.contentWarnings.join(', ')}', style: AppText.caption),
+                ],
                 const SizedBox(height: 10),
-                Text(
-                  'Starring: ${m.cast.join(', ')}',
-                  style: AppText.caption,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (m.director != null) Text('Director: ${m.director}', style: AppText.caption),
+                if (d != null && d.cast.isNotEmpty)
+                  _people('Starring', d.cast)
+                else if (m.cast.isNotEmpty)
+                  Text(
+                    'Starring: ${m.cast.join(', ')}',
+                    style: AppText.caption,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                if (d != null && d.crewWithRole('director').isNotEmpty)
+                  _people('Director', d.crewWithRole('director').toList())
+                else if (m.director != null)
+                  Text('Director: ${m.director}', style: AppText.caption),
+                if (d != null) ..._moreInfo(d),
                 const SizedBox(height: 18),
                 Row(
                   children: [
-                    _action(
-                      _inList ? Icons.check_rounded : Icons.add_rounded,
-                      'My List',
-                      () => setState(() => _inList = !_inList),
+                    ListenableBuilder(
+                      listenable: catalogue,
+                      builder: (context, _) => _action(
+                        catalogue.isInWatchlist(m) ? Icons.check_rounded : Icons.add_rounded,
+                        'My List',
+                        () => toggleMyList(context, m),
+                      ),
                     ),
                     _action(Icons.thumb_up_alt_outlined, 'Rate', () {}),
                     _action(Icons.send_outlined, 'Share', () {}),
-                    if (m.isShow) _action(Icons.download_for_offline_outlined, 'Download Season', () {}),
+                    if (m.isShow && (d == null || d.downloadsAllowed))
+                      _action(Icons.download_for_offline_outlined, 'Download Season', () {}),
                   ],
                 ),
                 const SizedBox(height: 18),
@@ -162,9 +301,37 @@ class _DetailsScreenState extends State<DetailsScreen> {
               ],
             ),
           ),
-          if (tabs[_tab] == 'Episodes')
-            SliverList.builder(itemCount: m.episodes, itemBuilder: (_, i) => _episode(m, i))
-          else if (tabs[_tab] == 'More Like This')
+          if (tabs[_tab] == 'Episodes') ...[
+            if (_view.seasons.length > 1)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(Gap.page, 4, Gap.page, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: PillChip(
+                      label:
+                          _view.seasons.where((s) => s.seasonNumber == _season).firstOrNull?.label ?? 'Season $_season',
+                      dropdown: true,
+                      selected: true,
+                      onTap: _pickSeason,
+                    ),
+                  ),
+                ),
+              ),
+            if (_episodes == null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(
+                    child: _episodesFailed
+                        ? TextButton(onPressed: _loadEpisodes, child: const Text('Couldn\'t load episodes. Retry'))
+                        : const CircularProgressIndicator(color: AppColors.gold),
+                  ),
+                ),
+              )
+            else
+              SliverList.builder(itemCount: _episodes!.length, itemBuilder: (_, i) => _episode(m, _episodes![i])),
+          ] else if (tabs[_tab] == 'More Like This')
             SliverPadding(
               padding: const EdgeInsets.all(Gap.page),
               sliver: SliverGrid.builder(
@@ -245,16 +412,75 @@ class _DetailsScreenState extends State<DetailsScreen> {
     ),
   );
 
-  Widget _episode(Media m, int i) {
+  static const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  /// Release date, audio / subtitle languages, writers & music, and categories (→ browse grid).
+  List<Widget> _moreInfo(TitleDetail d) {
+    final date = DateTime.tryParse(d.releaseDate ?? '');
+    final audio = d.playback?.audioTracks.map((a) => a.name).toList() ?? const <String>[];
+    final audioNames = audio.isNotEmpty ? audio : [for (final l in d.audioLanguages) l.name];
+    final subs = [for (final s in d.playback?.subtitles ?? const <({String languageCode, String label})>[]) s.label];
+    Widget line(String label, String value) => Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text('$label: $value', style: AppText.caption),
+    );
+    return [
+      if (date != null) line('Released', '${date.day} ${_months[date.month - 1]} ${date.year}'),
+      if (audioNames.isNotEmpty) line('Audio', audioNames.join(', ')),
+      if (subs.isNotEmpty) line('Subtitles', subs.join(', ')),
+      for (final role in const ['writer', 'producer', 'music'])
+        if (d.crewWithRole(role).isNotEmpty)
+          _people('${role[0].toUpperCase()}${role.substring(1)}', d.crewWithRole(role).toList()),
+      if (d.categories.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: Gap.s,
+          runSpacing: Gap.s,
+          children: [
+            for (final c in d.categories)
+              PillChip(
+                label: c.name,
+                onTap: () => openBrowse(
+                  context,
+                  title: c.name,
+                  filter: BrowseFilter(category: c.slug),
+                ),
+              ),
+          ],
+        ),
+      ],
+    ];
+  }
+
+  Widget _people(String label, List<CastMember> people) => Padding(
+    padding: const EdgeInsets.only(top: 2),
+    child: Wrap(
+      children: [
+        Text('$label: ', style: AppText.caption),
+        for (final (i, p) in people.indexed)
+          GestureDetector(
+            onTap: () => openPerson(context, p.personId, name: p.name),
+            child: Text(
+              '${p.name}${i == people.length - 1 ? '' : ', '}',
+              style: AppText.caption.copyWith(color: AppColors.text, decoration: TextDecoration.underline),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _episode(Media m, Episode e) {
+    final art = e.thumbnailUrl;
     final ep = Media(
-      id: '${m.id}e$i',
+      id: '${m.id}-${e.id}',
       title: m.title,
       type: m.type,
-      seed: m.seed + i + 1,
-      landscapeArt: m.landscapeArt,
+      seed: m.seed + e.episodeNumber,
+      landscapeArt: art ?? m.landscapeArt,
     );
+    final progress = e.progress?.fraction ?? 0;
     return Pressable(
-      onTap: () => playTitle(context, m),
+      onTap: () => playTitle(context, m, episode: e),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(Gap.page, 8, Gap.page, 14),
         child: Column(
@@ -272,6 +498,18 @@ class _DetailsScreenState extends State<DetailsScreen> {
                       children: [
                         PosterArt(media: ep, landscape: true, showTitle: false),
                         const Center(child: Icon(Icons.play_circle_outline_rounded, size: 32)),
+                        if (progress > 0)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 3,
+                              backgroundColor: Colors.white24,
+                              color: AppColors.gold,
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -281,20 +519,26 @@ class _DetailsScreenState extends State<DetailsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('${i + 1}. Episode ${String.fromCharCode(65 + i % 26)}${i + 1}', style: AppText.bodyStrong),
+                      Text('${e.episodeNumber}. ${e.title}', style: AppText.bodyStrong),
                       const SizedBox(height: 2),
-                      Text('${42 + i % 9}m', style: AppText.caption),
+                      Row(
+                        children: [
+                          if (e.durationSeconds != null)
+                            Text(formatRuntime(e.durationSeconds!), style: AppText.caption),
+                          if (e.isFree) ...[const SizedBox(width: 8), const GoldBadge('FREE')],
+                        ],
+                      ),
                     ],
                   ),
                 ),
-                const Icon(Icons.download_rounded, color: AppColors.textMuted),
+                if (_view.detail?.downloadsAllowed ?? true)
+                  const Icon(Icons.download_rounded, color: AppColors.textMuted),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              'Placeholder episode summary. Something unexpected changes everything for our heroes.',
-              style: AppText.body.copyWith(fontSize: 13),
-            ),
+            if (e.synopsis != null && e.synopsis!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(e.synopsis!, style: AppText.body.copyWith(fontSize: 13)),
+            ],
           ],
         ),
       ),
@@ -302,7 +546,13 @@ class _DetailsScreenState extends State<DetailsScreen> {
   }
 
   Widget _trailer(Media m, Extra x) {
-    final t = Media(id: '${m.id}-${x.videoId}', title: m.title, type: m.type, seed: m.seed, landscapeArt: x.thumb);
+    final t = Media(
+      id: '${m.id}-${x.videoId}',
+      title: m.title,
+      type: m.type,
+      seed: m.seed,
+      landscapeArt: x.videoId.isEmpty ? (m.bannerArt ?? m.landscapeArt) : x.thumb,
+    );
     return Pressable(
       scale: 0.98,
       onTap: x.playable ? () => openTrailer(context, m) : () {},

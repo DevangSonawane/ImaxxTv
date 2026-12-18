@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'core/auth/session.dart';
+import 'core/catalogue/catalogue_repository.dart';
 import 'screens/auth/welcome_screen.dart';
+import 'screens/profiles/pin_sheet.dart';
 import 'screens/profiles/whos_watching_screen.dart';
 import 'screens/root_shell.dart';
 import 'screens/splash_screen.dart';
@@ -17,6 +19,7 @@ Future<void> main() async {
   if (await TvPlatform.isBigScreen()) {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    catalogue.platform = 'tv';
     session.restore();
     runApp(const TvApp());
     return;
@@ -48,6 +51,23 @@ class _ImaxxAppState extends State<ImaxxApp> {
     super.initState();
     // Restore the saved session while the splash plays.
     if (widget.restoreSession) session.restore();
+    catalogue.api.onProfileLocked = _unlockActiveProfile;
+  }
+
+  /// `403 PROFILE_LOCKED` from a catalogue call: the profile's unlock on this device
+  /// ran out. Ask for the PIN (`verify-pin`) and retry; cancel → "Who's watching".
+  Future<bool> _unlockActiveProfile() async {
+    final p = session.activeProfile;
+    final ctx = appNavigatorKey.currentContext;
+    if (p == null || ctx == null) return false;
+    final pin = await askPin(
+      ctx,
+      title: 'Profile Lock is on.',
+      subtitle: 'Enter your PIN to keep watching as ${p.name}.',
+      verify: (pin) => session.unlockProfile(p.id, pin),
+    );
+    if (pin == null) session.switchProfile();
+    return pin != null;
   }
 
   @override

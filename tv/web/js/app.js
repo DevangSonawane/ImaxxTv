@@ -11,6 +11,8 @@
   var tab = 'home';
   var history = []; // stack of { view, id, focusId }
   var query = '';
+  var detailsId = null;
+  var searchTimer = null, searchSeq = 0;
 
   // Lay out at 1920×1080 and scale to whatever the TV reports (720p, 1080p, 4K).
   function fit() {
@@ -32,6 +34,7 @@
   }
 
   function render(view, id) {
+    detailsId = view === 'details' ? id : null;
     nav.style.display = view === 'details' ? 'none' : '';
     page.style.top = view === 'details' ? '0' : '130px';
     if (view === 'home') { page.innerHTML = Views.home(); setBackdrop(Views.title(C.hero[0])); }
@@ -55,6 +58,45 @@
     render('details', id);
     Focus.reset();
     Focus.first('.details .btn');
+    var t = Views.title(id);
+    if (!t.fromApi) return;
+    // Fill in the title page (GET /titles/{slug}, episodes, similar) and redraw.
+    function redraw() {
+      if (detailsId !== id || Player.isOpen()) return;
+      render('details', id);
+      Focus.reset();
+      Focus.first('.details .btn');
+    }
+    Api.loadTitle(t, function (err) {
+      t.error = err ? (err.code === 'TITLE_NOT_FOUND' ? 'This title isn\'t available.' : err.message) : null;
+      redraw();
+    });
+    Api.similar(t, function (list) { t.similarList = list; redraw(); });
+  }
+
+  function play(t, trailerOnly) {
+    if (!t.fromApi) { Player.open(t); return; }
+    // The main video needs the playback API (Part 8); Play opens the trailer until then.
+    Api.trailer(t, function (err, url) {
+      if (err || !url) { toast(err && err.code !== 'TRAILER_NOT_FOUND' ? err.message : t.title + ' is coming soon to IMAXX TV'); return; }
+      Player.open({ title: t.title + ' · Trailer', src: url });
+    });
+  }
+
+  function runSearch() {
+    var results = document.getElementById('results');
+    if (!results) return;
+    if (!Api.live) { results.innerHTML = Views.searchResults(query); return; }
+    var seq = ++searchSeq;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () {
+      Api.search(query, function (err, list) {
+        if (seq !== searchSeq || !document.getElementById('results')) return;
+        document.getElementById('results').innerHTML = err
+          ? '<div class="empty-msg">' + (err.code === 'RATE_LIMITED' ? 'Too many searches. Try again soon.' : err.message) + '</div>'
+          : Views.searchResults(query, list);
+      });
+    }, 400);
   }
 
   function back() {
@@ -75,8 +117,8 @@
     var action = el.getAttribute('data-action');
     var id = el.getAttribute('data-id');
     if (action === 'open') openDetails(id);
-    else if (action === 'play') Player.open(Views.title(id));
-    else if (action === 'mylist') toast('Added ' + Views.title(id).title + ' to My List'); // TODO(api)
+    else if (action === 'play' || action === 'trailer') play(Views.title(id));
+    else if (action === 'mylist') toast('Added ' + Views.title(id).title + ' to My List'); // TODO(api): /me/watchlist needs TV sign-in
     else if (action === 'type' || action === 'backspace' || action === 'clear') {
       if (action === 'type') query += el.getAttribute('data-key');
       else if (action === 'backspace') query = query.slice(0, -1);
@@ -84,7 +126,7 @@
       var q = document.getElementById('query');
       q.textContent = query || 'Search titles, genres, cast';
       q.className = 'query' + (query ? '' : ' empty');
-      document.getElementById('results').innerHTML = Views.searchResults(query);
+      runSearch();
     }
   }
 
@@ -125,4 +167,12 @@
   });
 
   showTab('home');
+
+  // Swap in the API catalogue once it has published titles (bundled until then).
+  Api.loadHome(function (live) {
+    if (!live || tab !== 'home' || history.length || Player.isOpen()) return;
+    render('home');
+    Focus.reset();
+    Focus.first('.hero .btn');
+  });
 })();

@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
+import '../../../core/api/api_client.dart';
+import '../../../core/catalogue/catalogue_repository.dart';
 import '../../../data/mock_data.dart';
 import '../../../theme/app_theme.dart';
+import '../../../widgets/art_image.dart';
 import '../tv_theme.dart';
 import '../widgets/tv_focusable.dart';
 import '../widgets/tv_rails.dart';
 import 'tv_player_screen.dart';
 
-/// Big-screen details: art, info, actions, cast, "More like this".
-class TvDetailsScreen extends StatelessWidget {
+/// Big-screen title page (`GET /titles/{slug}`): art, info, Play / Trailer /
+/// My List, seasons + episodes for series, and "More like this".
+class TvDetailsScreen extends StatefulWidget {
   const TvDetailsScreen({super.key, required this.media});
   final Media media;
 
@@ -19,10 +23,78 @@ class TvDetailsScreen extends StatelessWidget {
   );
 
   @override
+  State<TvDetailsScreen> createState() => _TvDetailsScreenState();
+}
+
+class _TvDetailsScreenState extends State<TvDetailsScreen> {
+  late TitleView _view = TitleView(media: widget.media);
+  String? _error;
+  List<Media> _similar = const [];
+  int _season = 1;
+  List<Episode> _episodes = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final v = await catalogue.title(widget.media);
+      if (!mounted) return;
+      setState(() {
+        _view = v;
+        _season = v.resume?.seasonNumber ?? (v.seasons.isEmpty ? 1 : v.seasons.first.seasonNumber);
+      });
+      if (v.media.isShow && v.media.fromApi) _loadEpisodes();
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.code == 'TITLE_NOT_FOUND' ? 'This title isn\'t available.' : e.message);
+    }
+    try {
+      final sim = await catalogue.similar(_view.media);
+      if (mounted) setState(() => _similar = sim);
+    } on ApiException catch (_) {}
+  }
+
+  Future<void> _loadEpisodes() async {
+    final season = _season;
+    try {
+      final eps = await catalogue.episodes(_view.media, season);
+      if (mounted && season == _season) setState(() => _episodes = eps);
+    } on ApiException catch (_) {}
+  }
+
+  void _selectSeason(int n) {
+    if (n == _season) return;
+    setState(() {
+      _season = n;
+      _episodes = const [];
+    });
+    _loadEpisodes();
+  }
+
+  Future<void> _toggleList() async {
+    final m = _view.media;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final inList = await catalogue.toggleWatchlist(m);
+      messenger.showSnackBar(
+        SnackBar(content: Text(inList ? 'Added to My List' : 'Removed from My List', style: TvText.bodyStrong)),
+      );
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message, style: TvText.bodyStrong)));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final m = media;
-    final similar = tvCatalog.where((x) => x.id != m.id && x.genres.any(m.genres.contains)).toList();
-    final more = similar.isEmpty ? tvCatalog.where((x) => x.id != m.id).toList() : similar;
+    final m = _view.media;
+    final d = _view.detail;
+    final hasTrailer = m.fromApi ? m.hasTrailer == true : m.trailer != null;
+    final canPlay = (m.fromApi && !_view.isComingSoon) || m.trailer != null;
+    final director = d?.crewWithRole('director').map((c) => c.name).join(', ') ?? m.director;
+    final art = m.bannerArt ?? m.landscapeArt;
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: Stack(
@@ -32,9 +104,9 @@ class TvDetailsScreen extends StatelessWidget {
             right: 0,
             width: TvSize.w * 0.7,
             height: TvSize.h * 0.8,
-            child: m.landscapeArt == null
+            child: art == null
                 ? ColoredBox(color: m.palette.a)
-                : Image.asset(m.landscapeArt!, fit: BoxFit.cover),
+                : ArtImage(art, fallback: ColoredBox(color: m.palette.a)),
           ),
           const Positioned.fill(
             child: DecoratedBox(
@@ -77,49 +149,62 @@ class TvDetailsScreen extends StatelessWidget {
                             style: TvText.caption.copyWith(color: AppColors.gold, letterSpacing: 4),
                           ),
                         const SizedBox(height: 8),
-                        SizedBox(width: 900, child: Text(m.title, style: TvText.display)),
+                        Text(m.title, style: TvText.display),
                         const SizedBox(height: 16),
                         Text(
-                          [m.year, m.rating, m.duration, m.language].join('   '),
+                          [...m.metaParts, if (m.language.isNotEmpty) m.language].join('   '),
                           style: TvText.bodyStrong.copyWith(color: AppColors.textMuted),
                         ),
                         const SizedBox(height: 8),
                         Text(m.genres.join(' · '), style: TvText.caption),
+                        if (_view.isComingSoon) ...[
+                          const SizedBox(height: 12),
+                          Text(_view.playLabel, style: TvText.bodyStrong.copyWith(color: AppColors.gold)),
+                        ],
+                        if (_error != null) ...[
+                          const SizedBox(height: 12),
+                          Text(_error!, style: TvText.bodyStrong.copyWith(color: AppColors.live)),
+                        ],
                         const SizedBox(height: 20),
-                        SizedBox(
-                          width: 900,
-                          child: Text(m.description, maxLines: 5, overflow: TextOverflow.ellipsis, style: TvText.body),
-                        ),
+                        Text(m.description, maxLines: 5, overflow: TextOverflow.ellipsis, style: TvText.body),
                         const SizedBox(height: 16),
-                        SizedBox(
-                          width: 900,
-                          child: Text(
-                            'Starring: ${m.cast.join(', ')}${m.director == null ? '' : '\nDirector: ${m.director}'}',
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                            style: TvText.caption,
-                          ),
+                        Text(
+                          [
+                            if (m.cast.isNotEmpty) 'Starring: ${m.cast.join(', ')}',
+                            if (director != null && director.isNotEmpty) 'Director: $director',
+                          ].join('\n'),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TvText.caption,
                         ),
                         const SizedBox(height: 36),
                         FocusTraversalGroup(
                           child: Row(
                             children: [
-                              if (m.trailer != null) ...[
+                              if (canPlay) ...[
                                 TvButton(
-                                  label: m.progress > 0 ? 'Resume' : 'Play Trailer',
+                                  label: m.fromApi ? _view.playLabel : (m.progress > 0 ? 'Resume' : 'Play Trailer'),
                                   icon: Icons.play_arrow_rounded,
                                   autofocus: true,
-                                  onSelect: () => Navigator.of(context).push(TvPlayerScreen.route(m)),
+                                  onSelect: () => tvPlay(context, m),
                                 ),
                                 const SizedBox(width: 20),
                               ],
-                              TvButton(
-                                label: 'My List',
-                                icon: Icons.add_rounded,
-                                autofocus: m.trailer == null,
-                                // TODO(api): save to the profile's list once the endpoint exists.
-                                onSelect: () => ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Added ${m.title} to My List', style: TvText.bodyStrong)),
+                              if (m.fromApi && hasTrailer) ...[
+                                TvButton(
+                                  label: 'Trailer',
+                                  icon: Icons.movie_outlined,
+                                  onSelect: () => tvPlayTrailer(context, m),
+                                ),
+                                const SizedBox(width: 20),
+                              ],
+                              ListenableBuilder(
+                                listenable: catalogue,
+                                builder: (context, _) => TvButton(
+                                  label: 'My List',
+                                  icon: catalogue.isInWatchlist(m) ? Icons.check_rounded : Icons.add_rounded,
+                                  autofocus: !canPlay,
+                                  onSelect: _toggleList,
                                 ),
                               ),
                             ],
@@ -130,13 +215,103 @@ class TvDetailsScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 120),
+              if (m.fromApi && m.isShow) ...[
+                const SizedBox(height: 60),
+                if (_view.seasons.length > 1)
+                  FocusTraversalGroup(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: TvSize.safeX, bottom: 16),
+                      child: Row(
+                        children: [
+                          for (final s in _view.seasons) ...[
+                            TvButton(
+                              label: s.seasonNumber == _season ? '● ${s.label}' : s.label,
+                              onSelect: () => _selectSeason(s.seasonNumber),
+                            ),
+                            const SizedBox(width: 16),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                _EpisodeRail(media: m, episodes: _episodes, title: 'Episodes'),
+              ],
+              const SizedBox(height: 60),
               TvRail(
                 title: 'More Like This',
-                items: more,
+                items: _similar,
                 onOpen: (x) => Navigator.of(context).pushReplacement(TvDetailsScreen.route(x)),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Wide episode cards: thumbnail, "3. The Well", runtime and progress. OK plays it.
+class _EpisodeRail extends StatelessWidget {
+  const _EpisodeRail({required this.media, required this.episodes, required this.title});
+  final Media media;
+  final List<Episode> episodes;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    if (episodes.isEmpty) return const SizedBox.shrink();
+    return FocusTraversalGroup(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: TvSize.safeX, bottom: 12),
+            child: Text(title, style: TvText.rail),
+          ),
+          SizedBox(
+            height: TvSize.wideH * TvSize.focusScale + 90,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: const EdgeInsets.symmetric(horizontal: TvSize.safeX - 8, vertical: 12),
+              itemCount: episodes.length,
+              separatorBuilder: (_, _) => const SizedBox(width: TvSize.gap),
+              itemBuilder: (_, i) {
+                final e = episodes[i];
+                final art = Media(
+                  id: '${media.id}-${e.id}',
+                  title: '',
+                  type: media.type,
+                  seed: media.seed + e.episodeNumber,
+                  landscapeArt: e.thumbnailUrl ?? media.landscapeArt,
+                  progress: e.progress?.fraction ?? 0,
+                );
+                return SizedBox(
+                  width: TvSize.wideW,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TvFocusable(
+                        onSelect: () => tvPlay(context, media, episode: e),
+                        child: SizedBox(
+                          width: TvSize.wideW,
+                          height: TvSize.wideH,
+                          child: TvArt(media: art, showTitle: false),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '${e.episodeNumber}. ${e.title}${e.isFree ? '  · FREE' : ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TvText.bodyStrong,
+                      ),
+                      if (e.durationSeconds != null) Text(formatRuntime(e.durationSeconds!), style: TvText.caption),
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
         ],
       ),

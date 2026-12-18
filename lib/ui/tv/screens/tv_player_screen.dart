@@ -4,19 +4,46 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../core/api/api_client.dart';
+import '../../../core/catalogue/catalogue_repository.dart';
+import '../../../core/player/video_source.dart';
 import '../../../data/mock_data.dart';
 import '../../../theme/app_theme.dart';
 import '../tv_theme.dart';
+
+void _tvNotice(BuildContext context, String text) => ScaffoldMessenger.maybeOf(context)
+  ?..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(content: Text(text, style: TvText.bodyStrong)));
+
+/// Play on the big screen: the main video once the playback API lands, the
+/// trailer (bundled or signed HLS) until then.
+Future<void> tvPlay(BuildContext context, Media m, {Episode? episode}) =>
+    _open(context, m, () => catalogue.play(m, episode: episode));
+
+Future<void> tvPlayTrailer(BuildContext context, Media m) => _open(context, m, () => catalogue.trailer(m));
+
+Future<void> _open(BuildContext context, Media m, Future<PlaySource?> Function() get) async {
+  final nav = Navigator.of(context);
+  try {
+    final src = await get();
+    if (!context.mounted) return;
+    if (src == null) return _tvNotice(context, '${m.title} is coming soon to IMAXX TV');
+    await nav.push(TvPlayerScreen.route(m, src));
+  } on ApiException catch (e) {
+    if (context.mounted) _tvNotice(context, e.message);
+  }
+}
 
 /// Full-screen player driven by the remote:
 /// OK / Play-Pause = play/pause · ← / → (and Rewind / Fast-forward) = −/+10 s ·
 /// ↑ / ↓ = show controls · Back = exit.
 class TvPlayerScreen extends StatefulWidget {
-  const TvPlayerScreen({super.key, required this.media});
+  const TvPlayerScreen({super.key, required this.media, required this.source});
   final Media media;
+  final PlaySource source;
 
-  static Route<void> route(Media m) => PageRouteBuilder(
-    pageBuilder: (_, _, _) => TvPlayerScreen(media: m),
+  static Route<void> route(Media m, PlaySource source) => PageRouteBuilder(
+    pageBuilder: (_, _, _) => TvPlayerScreen(media: m, source: source),
     transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
   );
 
@@ -25,8 +52,9 @@ class TvPlayerScreen extends StatefulWidget {
 }
 
 class _TvPlayerScreenState extends State<TvPlayerScreen> {
-  // TODO(video): switch to HLS/DASH + DRM network streams (docs/platform-parity.md §4).
-  late final VideoPlayerController _v = VideoPlayerController.asset(widget.media.trailer!);
+  // HLS from the API or a bundled asset; DRM still to come (docs/platform-parity.md §4).
+  late final VideoPlayerController _v = videoControllerFor(widget.source);
+  late final ProgressReporter? _progress = catalogue.progressReporter(widget.source.progress);
   final _focus = FocusNode();
   bool _chrome = true;
   Timer? _hide;
@@ -35,15 +63,23 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
   void initState() {
     super.initState();
     _v.addListener(_tick);
-    _v.initialize().then((_) {
-      if (!mounted) return;
-      _v.play();
-      _showChrome();
-    });
+    _v.initialize().then(
+      (_) async {
+        if (!mounted) return;
+        final start = widget.source.startAt;
+        if (start != null && start > Duration.zero) await _v.seekTo(start);
+        _v.play();
+        _showChrome();
+      },
+      onError: (_) {
+        if (mounted) setState(() {});
+      },
+    );
   }
 
   void _tick() {
     if (!mounted) return;
+    _progress?.update(_v.value.position, _v.value.duration, playing: _v.value.isPlaying);
     if (_v.value.isInitialized && !_v.value.isPlaying && _v.value.position >= _v.value.duration) _chrome = true;
     setState(() {});
   }
@@ -66,7 +102,7 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
     var t = _v.value.position + Duration(seconds: seconds);
     if (t < Duration.zero) t = Duration.zero;
     if (t > d) t = d;
-    _v.seekTo(t);
+    _v.seekTo(t).then((_) => _progress?.seeked());
     _showChrome();
   }
 
@@ -100,6 +136,7 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
   @override
   void dispose() {
     _hide?.cancel();
+    _progress?.close();
     _v.dispose();
     _focus.dispose();
     super.dispose();
@@ -126,7 +163,9 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
           fit: StackFit.expand,
           children: [
             Center(
-              child: v.isInitialized
+              child: v.hasError
+                  ? Text('This video could not be played.', style: TvText.body)
+                  : v.isInitialized
                   ? AspectRatio(aspectRatio: v.aspectRatio, child: VideoPlayer(_v))
                   : const CircularProgressIndicator(color: AppColors.gold),
             ),
@@ -147,7 +186,7 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(widget.media.title, style: TvText.h1),
+                      Text(widget.source.label, style: TvText.h1),
                       const Spacer(),
                       Row(
                         children: [

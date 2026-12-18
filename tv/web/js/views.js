@@ -1,5 +1,5 @@
-/* Views: build the HTML for each page from the shared catalogue.
-   Mirrors lib/ui/tv/screens/* in the Flutter app. */
+/* Views: build the HTML for each page from the catalogue (bundled, or the
+   Catalogue API once it has titles — see api.js). Mirrors lib/ui/tv/screens/*. */
 (function () {
   'use strict';
 
@@ -13,8 +13,9 @@
   }
   function title(id) { return C.titles[id]; }
   function art(t, portrait) {
-    var p = portrait ? (t.portraitArt || t.landscapeArt) : (t.landscapeArt || t.portraitArt);
-    return p ? MEDIA + p : null;
+    var p = portrait ? (t.portraitArt || t.landscapeArt) : (t.bannerArt || t.landscapeArt || t.portraitArt);
+    if (!p) return null;
+    return /^https?:/.test(p) ? p : MEDIA + p;
   }
   function bg(t, portrait) {
     var a = art(t, portrait);
@@ -38,13 +39,15 @@
     if (!items.length) return '';
     var html = items.map(function (t, i) {
       var c = card(t, r.style === 'continue' ? 'wide' : r.style);
-      return r.style === 'top10' ? '<div class="rank">' + (i + 1) + '</div>' + c : c;
+      return r.style === 'top10' ? '<div class="rank">' + (t.rank || i + 1) + '</div>' + c : c;
     }).join('');
     return '<section class="rail"><h2>' + esc(r.title) + '</h2>' +
       '<div class="track-wrap"><div class="track">' + html + '</div></div></section>';
   }
 
-  function metaLine(t) { return [t.year, t.rating, t.duration, (t.genres || []).slice(0, 3).join(' · ')].join('&nbsp;&nbsp;&nbsp;'); }
+  function join(parts) { return parts.filter(function (p) { return p; }).map(esc).join('&nbsp;&nbsp;&nbsp;'); }
+  function metaLine(t) { return join([t.year, t.rating, t.duration, (t.genres || []).slice(0, 3).join(' · ')]); }
+  function canPlay(t) { return !!(t.trailer || t.fromApi); }
 
   function heroInfo(t) {
     return (t.original ? '<div class="kicker">IMAXX ORIGINAL</div>' : '') +
@@ -52,7 +55,7 @@
       '<div class="meta">' + metaLine(t) + '</div>' +
       '<div class="body">' + esc(t.synopsis) + '</div>' +
       '<div class="buttons">' +
-      (t.trailer ? '<div class="btn focusable" data-action="play" data-id="' + esc(t.id) + '"><span class="icon">▶</span>Play Trailer</div>' : '') +
+      (canPlay(t) ? '<div class="btn focusable" data-action="play" data-id="' + esc(t.id) + '"><span class="icon">▶</span>' + (t.fromApi ? 'Play' : 'Play Trailer') + '</div>' : '') +
       '<div class="btn focusable" data-action="open" data-id="' + esc(t.id) + '"><span class="icon">ⓘ</span>More Info</div>' +
       '</div>';
   }
@@ -65,33 +68,64 @@
       '</div>';
   }
 
+  function episodesRail(t) {
+    var eps = t.episodeList || [];
+    if (!eps.length) return '';
+    var html = eps.map(function (e) {
+      var img = e.thumbnailUrl || art(t, false);
+      return '<div class="card focusable wide" data-id="' + esc(t.id) + '" data-action="play" data-episode="' + esc(e.id) + '">' +
+        '<div class="img" style="background-image:' + (img ? 'url(\'' + img + '\'),' : '') +
+        'linear-gradient(135deg,' + t.palette.a + ',' + t.palette.b + ')">' +
+        '<div class="title">' + esc(e.episodeNumber + '. ' + e.title) + (e.isFree ? ' · FREE' : '') + '</div>' +
+        (e.progress ? '<div class="progress"><i style="width:' + Math.round((e.progress.completed ? 1 : e.progress.positionSeconds / (e.progress.durationSeconds || 1)) * 100) + '%"></i></div>' : '') +
+        '</div></div>';
+    }).join('');
+    return '<section class="rail"><h2>Episodes</h2><div class="track-wrap"><div class="track">' + html + '</div></div></section>';
+  }
+
   function details(id) {
     var t = title(id);
-    var more = Object.keys(C.titles).map(title).filter(function (x) {
-      return x.id !== t.id && x.genres.some(function (g) { return t.genres.indexOf(g) >= 0; });
-    });
-    if (!more.length) more = Object.keys(C.titles).map(title).filter(function (x) { return x.id !== t.id; });
+    var more;
+    if (t.fromApi) more = t.similarList || [];
+    else {
+      more = Object.keys(C.titles).map(title).filter(function (x) {
+        return !x.fromApi && x.id !== t.id && x.genres.some(function (g) { return t.genres.indexOf(g) >= 0; });
+      });
+      if (!more.length) more = Object.keys(C.titles).map(title).filter(function (x) { return !x.fromApi && x.id !== t.id; });
+    }
+    var people = [];
+    if (t.starring && t.starring.length) people.push('Starring: ' + esc(t.starring.join(', ')));
+    if (t.director) people.push('Director: ' + esc(t.director));
     return '<div class="scroller"><div class="details"><div class="inner">' +
       (t.original ? '<div class="kicker">IMAXX ORIGINAL</div>' : '') +
       '<div class="display">' + esc(t.title) + '</div>' +
-      '<div class="meta">' + [t.year, t.rating, t.duration, t.language].join('&nbsp;&nbsp;&nbsp;') + '</div>' +
-      '<div class="caption">' + esc(t.genres.join(' · ')) + '</div>' +
+      '<div class="meta">' + join([t.year, t.rating, t.duration, t.language]) + '</div>' +
+      '<div class="caption">' + esc((t.genres || []).join(' · ')) + '</div>' +
+      (t.error ? '<div class="caption" style="color:#ff5a5a">' + esc(t.error) + '</div>' : '') +
       '<div class="body" style="-webkit-line-clamp:5">' + esc(t.synopsis) + '</div>' +
-      '<div class="caption">Starring: ' + esc(t.starring.join(', ')) + (t.director ? '<br>Director: ' + esc(t.director) : '') + '</div>' +
+      '<div class="caption">' + people.join('<br>') + '</div>' +
       '<div class="buttons">' +
-      (t.trailer ? '<div class="btn focusable" data-action="play" data-id="' + esc(t.id) + '"><span class="icon">▶</span>' + (t.progress > 0 ? 'Resume' : 'Play Trailer') + '</div>' : '') +
+      (canPlay(t) ? '<div class="btn focusable" data-action="play" data-id="' + esc(t.id) + '"><span class="icon">▶</span>' + (t.fromApi ? 'Play' : (t.progress > 0 ? 'Resume' : 'Play Trailer')) + '</div>' : '') +
+      (t.fromApi && t.hasTrailer ? '<div class="btn focusable" data-action="trailer" data-id="' + esc(t.id) + '"><span class="icon">🎬</span>Trailer</div>' : '') +
       '<div class="btn focusable" data-action="mylist" data-id="' + esc(t.id) + '"><span class="icon">＋</span>My List</div>' +
       '</div></div></div>' +
       '<div style="height:120px"></div>' +
+      episodesRail(t) +
       rail({ title: 'More Like This', style: 'poster', items: more.map(function (x) { return x.id; }) }) +
       '</div>';
   }
 
   var KEYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890'.split('');
 
-  function searchResults(q) {
+  /* [list]: API results; without it the bundled catalogue is filtered here. */
+  function searchResults(q, list) {
     q = q.trim().toLowerCase();
-    var list = Object.keys(C.titles).map(title).filter(function (t) {
+    if (list) {
+      if (!list.length) return q ? '<div class="empty-msg">No titles match "' + esc(q) + '".</div>' : '';
+      return list.map(function (t) { return card(t, 'poster'); }).join('');
+    }
+    list = Object.keys(C.titles).map(title).filter(function (t) {
+      if (t.fromApi) return false;
       if (!q) return true;
       return t.title.toLowerCase().indexOf(q) >= 0 ||
         t.genres.some(function (g) { return g.toLowerCase().indexOf(q) >= 0; }) ||
@@ -114,7 +148,12 @@
   }
 
   function myList() {
-    var all = Object.keys(C.titles).map(title);
+    if (window.Api && Api.live) {
+      // TODO(api): /me/watchlist, /me/continue-watching, /me/history need sign-in on the TV (code login).
+      return '<div class="scroller"><div class="vrow" style="padding:40px 96px 0"><div class="display" style="font-size:40px">My Space</div>' +
+        '<div class="body" style="margin-top:24px">Sign in to see your list and continue watching.</div></div></div>';
+    }
+    var all = Object.keys(C.titles).map(title).filter(function (t) { return !t.fromApi; });
     return '<div class="scroller"><div class="vrow" style="padding:40px 96px 0"><div class="display" style="font-size:40px">My Space</div></div>' +
       rail({ title: 'Continue Watching', style: 'continue', items: all.filter(function (t) { return t.progress > 0; }).map(function (t) { return t.id; }) }) +
       rail({ title: 'My List', style: 'poster', items: all.filter(function (t) { return t.original; }).map(function (t) { return t.id; }) }) +

@@ -70,7 +70,8 @@ class ApiClient {
       _send('GET', path, auth: auth, headers: headers);
   Future<dynamic> post(String path, {Object? body, bool auth = false, Map<String, String>? headers}) =>
       _send('POST', path, body: body, auth: auth, headers: headers);
-  Future<dynamic> put(String path, {Object? body, bool auth = true}) => _send('PUT', path, body: body, auth: auth);
+  Future<dynamic> put(String path, {Object? body, bool auth = true, Map<String, String>? headers}) =>
+      _send('PUT', path, body: body, auth: auth, headers: headers);
   Future<dynamic> patch(String path, {Object? body, bool auth = true}) => _send('PATCH', path, body: body, auth: auth);
   Future<dynamic> delete(String path, {bool auth = true, Map<String, String>? headers}) =>
       _send('DELETE', path, auth: auth, headers: headers);

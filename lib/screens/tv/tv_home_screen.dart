@@ -3,12 +3,15 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import '../../core/api/api_client.dart';
+import '../../core/catalogue/catalogue_repository.dart';
 import '../../data/mock_data.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/poster_art.dart';
 import '../../widgets/rails.dart';
 import '../../widgets/world_switcher.dart';
+import '../browse_screen.dart';
 import '../trailer_player_screen.dart';
 
 class TvHomeScreen extends StatefulWidget {
@@ -23,15 +26,24 @@ class _TvHomeScreenState extends State<TvHomeScreen> {
   final _scroll = ScrollController();
   final _offset = ValueNotifier<double>(0);
   MediaType? _filter;
-  String? _category;
+  bool _kids = false;
   int _hero = 0;
+  late HomeView _view = catalogue.bundledHome();
+  int _loadId = 0;
 
-  List<Media> get _featured => tvSlice(0, 5, only: _filter);
+  HomePageKind get _page => _kids
+      ? HomePageKind.kids
+      : switch (_filter) {
+          MediaType.movie => HomePageKind.movies,
+          MediaType.show => HomePageKind.series,
+          _ => HomePageKind.home,
+        };
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(() => _offset.value = _scroll.offset);
+    _load();
   }
 
   @override
@@ -41,33 +53,73 @@ class _TvHomeScreenState extends State<TvHomeScreen> {
     super.dispose();
   }
 
-  void _setFilter(MediaType? f) {
+  /// `GET /home` for the current page (bundled rows until the API has titles).
+  Future<void> _load() async {
+    final id = ++_loadId;
+    final page = _page;
+    try {
+      final v = await catalogue.home(page);
+      if (mounted && id == _loadId) setState(() => _view = v);
+    } on ApiException catch (e) {
+      if (!mounted || id != _loadId) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  void _setFilter(MediaType? f, {bool kids = false}) {
     setState(() {
       _filter = f;
+      _kids = kids;
       _hero = 0;
+      if (!catalogue.isLive) _view = catalogue.bundledHome(_page);
     });
+    _load();
     _scroll.animateTo(0, duration: const Duration(milliseconds: 450), curve: Curves.easeOutCubic);
   }
 
   Future<void> _openCategories() async {
+    final cats = await catalogue.categories().catchError((_) => const <ContentCategory>[]);
+    if (!mounted) return;
+    final names = cats.isNotEmpty ? [for (final c in cats) c.name] : tvCategories.skip(1).toList();
     final picked = await showGeneralDialog<String>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Categories',
       barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 260),
-      pageBuilder: (_, _, _) => _CategoriesSheet(selected: _category),
+      pageBuilder: (_, _, _) => _CategoriesSheet(names: ['Home', ...names]),
       transitionBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
     );
-    if (picked != null) setState(() => _category = picked == 'Home' ? null : picked);
+    if (picked == null || picked == 'Home' || !mounted) return;
+    final cat = cats.where((c) => c.name == picked).firstOrNull;
+    openBrowse(
+      context,
+      title: picked,
+      filter: cat != null
+          ? BrowseFilter(category: cat.slug)
+          : BrowseFilter(genre: picked.toLowerCase().replaceAll(' ', '-')),
+    );
+  }
+
+  Widget _section(HomeSection s) {
+    final title = s.title ?? '';
+    return switch ((s.type, s.style)) {
+      (HomeRowType.continueWatching, _) => ContinueWatchingRail(
+        title: title.isEmpty ? 'Continue Watching for You' : title,
+        items: s.items,
+        onRemove: catalogue.removeFromHistory,
+      ),
+      (HomeRowType.top10, _) || (_, CardStyle.numbered) => Top10Rail(title: title, items: s.items),
+      (_, CardStyle.landscape) => WideRail(title: title, items: s.items),
+      _ => PosterRail(title: title, items: s.items, large: s.large),
+    };
   }
 
   @override
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
-    final featured = _featured;
-    final heroColor = featured[_hero % featured.length].palette.glow;
-    final only = _filter;
+    final featured = _view.hero?.items ?? const <Media>[];
+    final heroColor = featured.isEmpty ? AppColors.gold : featured[_hero % featured.length].palette.glow;
 
     return Stack(
       children: [
@@ -87,68 +139,29 @@ class _TvHomeScreenState extends State<TvHomeScreen> {
             ),
           ),
         ),
-        CustomScrollView(
-          controller: _scroll,
-          slivers: [
-            SliverToBoxAdapter(child: SizedBox(height: top + 68)),
-            SliverToBoxAdapter(child: _chips()),
-            SliverToBoxAdapter(
-              child: _HeroCarousel(key: ValueKey(only), items: featured, onPage: (i) => setState(() => _hero = i)),
-            ),
-            if (_category != null)
-              SliverToBoxAdapter(
-                child: PosterRail(
-                  title: 'Popular in $_category',
-                  items: tvSlice(7, 10, only: only),
+        RefreshIndicator(
+          onRefresh: _load,
+          color: AppColors.gold,
+          edgeOffset: top + 68,
+          child: CustomScrollView(
+            controller: _scroll,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(child: SizedBox(height: top + 68)),
+              SliverToBoxAdapter(child: _chips()),
+              if (featured.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: _HeroCarousel(
+                    key: ValueKey('${_page.name}-${featured.map((m) => m.id).join()}'),
+                    items: featured,
+                    onPage: (i) => setState(() => _hero = i),
+                  ),
                 ),
-              ),
-            SliverToBoxAdapter(child: ContinueWatchingRail(items: tvCatalog.where((m) => m.progress > 0).toList())),
-            SliverToBoxAdapter(
-              child: Top10Rail(
-                title: only == MediaType.movie
-                    ? 'Top 10 Movies in India Today'
-                    : only == MediaType.show
-                    ? 'Top 10 Shows in India Today'
-                    : 'Top 10 in India Today',
-                items: tvSlice(3, 10, only: only),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: PosterRail(
-                title: 'Only on IMAXX',
-                large: true,
-                items: tvCatalog.where((m) => m.original && (only == null || m.type == only)).toList(),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: PosterRail(
-                title: 'Trending Now',
-                items: tvSlice(5, 12, only: only),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: WideRail(title: 'Live & Upcoming Sports', items: tvSlice(11, 6), live: true),
-            ),
-            SliverToBoxAdapter(
-              child: PosterRail(
-                title: 'Gripping Thrillers',
-                items: tvSlice(9, 12, only: only),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: PosterRail(
-                title: 'Feel-Good Romance',
-                items: tvSlice(15, 12, only: only),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: PosterRail(
-                title: 'Because You Watched Project XYZ',
-                items: tvSlice(19, 12, only: only),
-              ),
-            ),
-            SliverToBoxAdapter(child: SizedBox(height: Gap.navHeight + 60 + MediaQuery.paddingOf(context).bottom)),
-          ],
+              for (final s in _view.rows)
+                if (s.items.isNotEmpty) SliverToBoxAdapter(key: ValueKey(s.id), child: _section(s)),
+              SliverToBoxAdapter(child: SizedBox(height: Gap.navHeight + 60 + MediaQuery.paddingOf(context).bottom)),
+            ],
+          ),
         ),
         // Pinned header: the world switcher, frosting as content scrolls under it.
         Positioned(
@@ -179,12 +192,9 @@ class _TvHomeScreenState extends State<TvHomeScreen> {
 
   Widget _chips() {
     final chips = <Widget>[
-      if (_filter != null || _category != null)
+      if (_filter != null || _kids)
         Pressable(
-          onTap: () {
-            _setFilter(null);
-            setState(() => _category = null);
-          },
+          onTap: () => _setFilter(null),
           child: Container(
             width: 36,
             height: 36,
@@ -196,13 +206,12 @@ class _TvHomeScreenState extends State<TvHomeScreen> {
             child: const Icon(Icons.close_rounded, size: 18),
           ),
         ),
-      if (_filter != MediaType.movie)
+      if (_filter != MediaType.movie && !_kids)
         PillChip(label: 'Shows', selected: _filter == MediaType.show, onTap: () => _setFilter(MediaType.show)),
-      if (_filter != MediaType.show)
+      if (_filter != MediaType.show && !_kids)
         PillChip(label: 'Movies', selected: _filter == MediaType.movie, onTap: () => _setFilter(MediaType.movie)),
-      PillChip(label: _category ?? 'Categories', dropdown: true, selected: _category != null, onTap: _openCategories),
-      if (_filter == null) PillChip(label: 'Sports', onTap: () {}),
-      if (_filter == null) PillChip(label: 'Kids', onTap: () {}),
+      PillChip(label: 'Categories', dropdown: true, onTap: _openCategories),
+      if (_filter == null) PillChip(label: 'Kids', selected: _kids, onTap: () => _setFilter(null, kids: true)),
     ];
     return SizedBox(
       height: 52,
@@ -354,7 +363,11 @@ class _HeroCard extends StatelessWidget {
                         },
                       ),
                       const SizedBox(height: 12),
-                      MetaLine([media.isShow ? 'Series' : 'Film', ...media.genres, media.language], center: true),
+                      MetaLine([
+                        media.isShow ? 'Series' : 'Film',
+                        ...media.genres,
+                        if (media.language.isNotEmpty) media.language,
+                      ], center: true),
                       const SizedBox(height: 16),
                     ],
                     Row(
@@ -367,8 +380,19 @@ class _HeroCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 10),
-                        const Expanded(
-                          child: CtaButton(label: 'My List', icon: Icons.add_rounded, primary: false),
+                        Expanded(
+                          child: ListenableBuilder(
+                            listenable: catalogue,
+                            builder: (context, _) {
+                              final inList = catalogue.isInWatchlist(media);
+                              return CtaButton(
+                                label: 'My List',
+                                icon: inList ? Icons.check_rounded : Icons.add_rounded,
+                                primary: false,
+                                onTap: () => toggleMyList(context, media),
+                              );
+                            },
+                          ),
                         ),
                       ],
                     ),
@@ -384,8 +408,9 @@ class _HeroCard extends StatelessWidget {
 }
 
 class _CategoriesSheet extends StatelessWidget {
-  const _CategoriesSheet({this.selected});
-  final String? selected;
+  const _CategoriesSheet({required this.names});
+  final List<String> names;
+  static const selected = 'Home';
 
   @override
   Widget build(BuildContext context) {
@@ -398,7 +423,7 @@ class _CategoriesSheet extends StatelessWidget {
             ListView(
               padding: EdgeInsets.fromLTRB(0, MediaQuery.paddingOf(context).top + 60, 0, 160),
               children: [
-                for (final c in tvCategories)
+                for (final c in names)
                   InkWell(
                     onTap: () => Navigator.pop(context, c),
                     child: Padding(
@@ -406,9 +431,9 @@ class _CategoriesSheet extends StatelessWidget {
                       child: Text(
                         c,
                         textAlign: TextAlign.center,
-                        style: (c == (selected ?? 'Home') ? AppText.h1 : AppText.h2).copyWith(
-                          color: c == (selected ?? 'Home') ? AppColors.gold : AppColors.textMuted,
-                          fontWeight: c == (selected ?? 'Home') ? FontWeight.w800 : FontWeight.w500,
+                        style: (c == selected ? AppText.h1 : AppText.h2).copyWith(
+                          color: c == selected ? AppColors.gold : AppColors.textMuted,
+                          fontWeight: c == selected ? FontWeight.w800 : FontWeight.w500,
                         ),
                       ),
                     ),

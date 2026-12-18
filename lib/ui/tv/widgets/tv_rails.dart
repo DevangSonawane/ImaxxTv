@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../../data/mock_data.dart';
 import '../../../theme/app_theme.dart';
+import '../../../widgets/art_image.dart';
 import '../tv_theme.dart';
 import 'tv_focusable.dart';
 
@@ -26,7 +27,7 @@ class TvArt extends StatelessWidget {
             gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [p.a, p.b]),
           ),
         ),
-        if (path != null) Image.asset(path, fit: BoxFit.cover, filterQuality: FilterQuality.medium),
+        if (path != null) ArtImage(path, filterQuality: FilterQuality.medium),
         if (needsTitle)
           const DecoratedBox(
             decoration: BoxDecoration(

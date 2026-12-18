@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../core/api/api_client.dart';
+import '../core/catalogue/catalogue_repository.dart';
 import '../data/mock_data.dart';
 import '../screens/details_screen.dart';
 import '../screens/trailer_player_screen.dart';
@@ -9,6 +11,19 @@ import 'common.dart';
 import 'poster_art.dart';
 
 void openDetails(BuildContext context, Media m) => Navigator.of(context).push(SmoothRoute(DetailsScreen(media: m)));
+
+/// Adds / removes a title from the profile's list (`PUT` / `DELETE /me/watchlist`).
+Future<void> toggleMyList(BuildContext context, Media m) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  try {
+    final inList = await catalogue.toggleWatchlist(m);
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(inList ? 'Added to My List' : 'Removed from My List')));
+  } on ApiException catch (e) {
+    messenger?.showSnackBar(SnackBar(content: Text(e.code == 'PROFILE_REQUIRED' ? 'Pick a profile first' : e.message)));
+  }
+}
 
 /// Base horizontal list with Netflix spacing.
 class _Rail extends StatelessWidget {
@@ -62,10 +77,13 @@ class PosterCard extends StatelessWidget {
 }
 
 class PosterRail extends StatelessWidget {
-  const PosterRail({super.key, required this.title, required this.items, this.large = false});
+  const PosterRail({super.key, required this.title, required this.items, this.large = false, this.onSeeAll});
   final String title;
   final List<Media> items;
   final bool large;
+
+  /// Shows a chevron on the title that opens the full, paged list.
+  final VoidCallback? onSeeAll;
 
   @override
   Widget build(BuildContext context) {
@@ -74,7 +92,7 @@ class PosterRail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionTitle(title),
+        SectionTitle(title, onMore: onSeeAll),
         _Rail(
           height: h,
           count: items.length,
@@ -86,8 +104,12 @@ class PosterRail extends StatelessWidget {
 }
 
 class ContinueWatchingRail extends StatefulWidget {
-  const ContinueWatchingRail({super.key, required this.items});
+  const ContinueWatchingRail({super.key, required this.items, this.title = 'Continue Watching for You', this.onRemove});
   final List<Media> items;
+  final String title;
+
+  /// Removes it from history + continue watching (`DELETE /me/history/{id}`).
+  final Future<void> Function(Media)? onRemove;
 
   @override
   State<ContinueWatchingRail> createState() => _ContinueWatchingRailState();
@@ -137,7 +159,7 @@ class _ContinueWatchingRailState extends State<ContinueWatchingRail> {
                         children: [
                           Text(m.title, style: AppText.h2, maxLines: 1, overflow: TextOverflow.ellipsis),
                           const SizedBox(height: 2),
-                          Text([m.year.toString(), m.rating, m.duration].join('  ·  '), style: AppText.caption),
+                          Text([?m.resume?.episodeLabel, ...m.metaParts].join('  ·  '), style: AppText.caption),
                         ],
                       ),
                     ),
@@ -154,15 +176,24 @@ class _ContinueWatchingRailState extends State<ContinueWatchingRail> {
               const SizedBox(height: 4),
               row(Icons.play_arrow_rounded, 'Play', () => playTitle(context, m)),
               row(Icons.info_outline_rounded, 'Episodes & Info', () => openDetails(context, m)),
-              row(Icons.remove_circle_outline_rounded, 'Remove From Row', () {
-                setState(() => _removed.add(m.id));
-              }),
+              row(Icons.remove_circle_outline_rounded, 'Remove From Row', () => _remove(m)),
               const SizedBox(height: 6),
             ],
           ),
         );
       },
     );
+  }
+
+  Future<void> _remove(Media m) async {
+    setState(() => _removed.add(m.id));
+    try {
+      await widget.onRemove?.call(m);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _removed.remove(m.id));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
   }
 
   @override
@@ -172,7 +203,7 @@ class _ContinueWatchingRailState extends State<ContinueWatchingRail> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionTitle('Continue Watching for You'),
+        SectionTitle(widget.title),
         _Rail(
           height: 190,
           count: items.length,
@@ -273,7 +304,7 @@ class Top10Rail extends StatelessWidget {
                   left: 0,
                   bottom: 0,
                   child: Text(
-                    '${i + 1}',
+                    '${items[i].rank ?? i + 1}',
                     style: GoogleFonts.anton(
                       fontSize: 120,
                       height: 1,

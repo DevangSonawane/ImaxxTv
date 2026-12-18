@@ -2,6 +2,7 @@
 // IMAXX TV YouTube channel): long-form on IMAXX TV, Shorts on IMAXX MINI.
 import 'package:flutter/material.dart';
 
+import '../core/catalogue/models.dart' show Resume;
 import 'catalog.dart';
 
 export 'catalog.dart';
@@ -37,6 +38,14 @@ class Media {
     this.views,
     this.clipStart = Duration.zero,
     this.posterHasTitle = false,
+    this.fromApi = false,
+    this.slug,
+    this.bannerArt,
+    this.logoArt,
+    this.hasTrailer,
+    this.resume,
+    this.accessTypes = const [],
+    this.publishAt,
   });
 
   final String id;
@@ -83,17 +92,112 @@ class Media {
   /// so no title text is drawn over it.
   final bool posterHasTitle;
 
+  // ---- Catalogue API (CATALOGUE_API.md). Art fields above hold https URLs for these.
+
+  /// True for titles that came from the Catalogue API (id is the API uuid);
+  /// false for the bundled catalogue used until the API has published titles.
+  final bool fromApi;
+  final String? slug;
+
+  /// 16:9 banner (title page / big-screen backdrop) and transparent title logo.
+  final String? bannerArt, logoArt;
+
+  /// From the title page; null = not known yet (cards don't say).
+  final bool? hasTrailer;
+
+  /// Where to resume (continue watching / title page).
+  final Resume? resume;
+
+  /// `free`, `subscription`, `rent`, `buy`: badges only.
+  final List<String> accessTypes;
+
+  /// Coming-soon rows: when it goes live.
+  final DateTime? publishAt;
+
+  /// Id to send to the API: the uuid for API titles, the base title for bundled clips.
+  String get titleId => fromApi ? id : id.split('-clip-').first;
+
+  /// "2025 · U/A 13+ · 2h 4m", skipping what isn't known.
+  List<String> get metaParts => [
+    if (year > 0) '$year',
+    if (rating.isNotEmpty) rating,
+    if (duration.isNotEmpty) duration,
+  ];
+
   bool get isShow => type == MediaType.show;
   bool get hasArt => landscapeArt != null || portraitArt != null;
 
   String get description =>
       synopsis ??
+      (fromApi ? '' : null) ??
       'Placeholder synopsis for $title. A gripping story of ambition, loyalty and '
           'secrets that unfold across one unforgettable season. Real copy will come from the API.';
 
-  List<String> get cast => starring ?? const ['Actor ABC', 'Actor XYZ', 'Actor 123', 'Actor PQR'];
+  List<String> get cast =>
+      starring ?? (fromApi ? const [] : null) ?? const ['Actor ABC', 'Actor XYZ', 'Actor 123', 'Actor PQR'];
 
   Palette get palette => Palette.of(seed);
+
+  /// The same title with more detail filled in (e.g. from the title page).
+  Media copyWith({
+    String? title,
+    MediaType? type,
+    List<String>? genres,
+    int? year,
+    String? rating,
+    String? duration,
+    String? language,
+    int? seasons,
+    int? episodes,
+    String? landscapeArt,
+    String? portraitArt,
+    String? bannerArt,
+    String? logoArt,
+    String? synopsis,
+    List<String>? starring,
+    String? director,
+    bool? hasTrailer,
+    Resume? resume,
+    List<String>? accessTypes,
+    double? progress,
+    String? badge,
+  }) => Media(
+    id: id,
+    title: title ?? this.title,
+    type: type ?? this.type,
+    seed: seed,
+    tagline: tagline,
+    genres: genres ?? this.genres,
+    year: year ?? this.year,
+    rating: rating ?? this.rating,
+    duration: duration ?? this.duration,
+    language: language ?? this.language,
+    original: original,
+    progress: progress ?? this.progress,
+    badge: badge ?? this.badge,
+    seasons: seasons ?? this.seasons,
+    episodes: episodes ?? this.episodes,
+    rank: rank,
+    landscapeArt: landscapeArt ?? this.landscapeArt,
+    portraitArt: portraitArt ?? this.portraitArt,
+    clip: clip,
+    trailer: trailer,
+    youtubeId: youtubeId,
+    synopsis: synopsis ?? this.synopsis,
+    starring: starring ?? this.starring,
+    director: director ?? this.director,
+    views: views,
+    clipStart: clipStart,
+    posterHasTitle: posterHasTitle,
+    fromApi: fromApi,
+    slug: slug,
+    bannerArt: bannerArt ?? this.bannerArt,
+    logoArt: logoArt ?? this.logoArt,
+    hasTrailer: hasTrailer ?? this.hasTrailer,
+    resume: resume ?? this.resume,
+    accessTypes: accessTypes ?? this.accessTypes,
+    publishAt: publishAt,
+  );
 }
 
 class Palette {

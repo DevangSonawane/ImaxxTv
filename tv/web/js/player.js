@@ -1,6 +1,7 @@
 /* Full-screen player. OK / Play-Pause toggles, ← → seek 10 s, Back closes.
-   TODO(video): HLS/DASH + DRM — Tizen AVPlay / webOS + VIDAA via Shaka Player
-   (docs/platform-parity.md §4). Today it plays the bundled MP4 trailers. */
+   Plays bundled MP4s or the API's signed HLS trailer links ({ title, src }): Tizen and
+   webOS <video> play HLS natively. TODO(video): DRM — Tizen AVPlay / webOS + VIDAA via
+   Shaka Player (docs/platform-parity.md §4). */
 (function () {
   'use strict';
 
@@ -60,7 +61,7 @@
     open: function (t) {
       if (!el) build();
       el.querySelector('.ptitle').textContent = t.title;
-      video.src = 'media/' + t.trailer;
+      video.src = t.src || ('media/' + t.trailer);
       el.classList.add('open');
       var p = video.play();
       if (p && p.catch) p.catch(function () { /* autoplay blocked in a desktop browser — OK starts it */ });

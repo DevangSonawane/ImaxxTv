@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../../core/api/api_client.dart';
+import '../../../core/catalogue/catalogue_repository.dart';
 import '../../../data/mock_data.dart';
 import '../../../theme/app_theme.dart';
 import '../tv_theme.dart';
@@ -16,6 +20,59 @@ class TvSearchPage extends StatefulWidget {
 
 class _TvSearchPageState extends State<TvSearchPage> {
   String _q = '';
+  List<Media> _results = catalogue.isLive ? const [] : tvCatalog;
+  String? _message;
+  Timer? _debounce;
+  int _reqId = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _run();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  void _setQuery(String q) {
+    setState(() => _q = q);
+    _debounce?.cancel();
+    // Bundled search is instant; the API waits for a pause between key presses.
+    if (catalogue.isLive) {
+      _debounce = Timer(const Duration(milliseconds: 400), _run);
+    } else {
+      _run();
+    }
+  }
+
+  /// Empty → recommendations; else `GET /search` (2+ letters on the API).
+  Future<void> _run() async {
+    final id = ++_reqId;
+    final q = _q.trim();
+    try {
+      final items = q.isEmpty
+          ? await catalogue.recommendations()
+          : (catalogue.isLive && q.length < 2)
+          ? const <Media>[]
+          : (await catalogue.search(q)).items;
+      if (mounted && id == _reqId) {
+        setState(() {
+          _results = items;
+          _message = null;
+        });
+      }
+    } on ApiException catch (e) {
+      if (!mounted || id != _reqId) return;
+      setState(
+        () => _message = e.code == 'RATE_LIMITED'
+            ? 'Too many searches. Try again in ${e.retryAfter ?? 60} s.'
+            : e.message,
+      );
+    }
+  }
 
   static const _keys = [
     'A', 'B', 'C', 'D', 'E', 'F', //
@@ -25,19 +82,6 @@ class _TvSearchPageState extends State<TvSearchPage> {
     'Y', 'Z', '1', '2', '3', '4',
     '5', '6', '7', '8', '9', '0',
   ];
-
-  List<Media> get _results {
-    final q = _q.trim().toLowerCase();
-    if (q.isEmpty) return tvCatalog;
-    return tvCatalog
-        .where(
-          (m) =>
-              m.title.toLowerCase().contains(q) ||
-              m.genres.any((g) => g.toLowerCase().contains(q)) ||
-              m.cast.any((c) => c.toLowerCase().contains(q)),
-        )
-        .toList();
-  }
 
   Widget _key(String label, VoidCallback onSelect, {double width = 76, IconData? icon, bool autofocus = false}) =>
       TvFocusable(
@@ -87,22 +131,22 @@ class _TvSearchPageState extends State<TvSearchPage> {
                     runSpacing: 8,
                     children: [
                       for (var i = 0; i < _keys.length; i++)
-                        _key(_keys[i], () => setState(() => _q += _keys[i]), autofocus: i == 0),
+                        _key(_keys[i], () => _setQuery(_q + _keys[i]), autofocus: i == 0),
                     ],
                   ),
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      _key('Space', () => setState(() => _q += ' '), width: 240),
+                      _key('Space', () => _setQuery('$_q '), width: 240),
                       const SizedBox(width: 8),
                       _key(
                         '',
-                        () => setState(() => _q = _q.isEmpty ? '' : _q.substring(0, _q.length - 1)),
+                        () => _setQuery(_q.isEmpty ? '' : _q.substring(0, _q.length - 1)),
                         width: 160,
                         icon: Icons.backspace_outlined,
                       ),
                       const SizedBox(width: 8),
-                      _key('Clear', () => setState(() => _q = ''), width: 120),
+                      _key('Clear', () => _setQuery(''), width: 120),
                     ],
                   ),
                 ],
@@ -112,10 +156,10 @@ class _TvSearchPageState extends State<TvSearchPage> {
           const SizedBox(width: 24),
           Expanded(
             child: FocusTraversalGroup(
-              child: results.isEmpty
+              child: results.isEmpty || _message != null
                   ? Padding(
                       padding: const EdgeInsets.only(top: 20),
-                      child: Text('No titles match "$_q".', style: TvText.body),
+                      child: Text(_message ?? (_q.trim().isEmpty ? '' : 'No titles match "$_q".'), style: TvText.body),
                     )
                   : GridView.builder(
                       padding: const EdgeInsets.fromLTRB(12, 0, TvSize.safeX, TvSize.safeY),

@@ -5,16 +5,19 @@ import SwiftUI
 
 /// Backdrop + info that follow the focused title, then the shared rails.
 struct HomeView: View {
-    let catalog = Catalog.shared
+    @ObservedObject private var store = CatalogStore.shared
     @State private var featured: Title
-    @State private var playing: Title?
+    @State private var playing: PlayItem?
+    @State private var notice: String?
     @State private var path: [Title] = []
     @FocusState private var focusedCard: String?
 
     init() {
-        let c = Catalog.shared
+        let c = CatalogStore.shared.catalog
         _featured = State(initialValue: c.title(c.hero.first ?? "") ?? c.all[0])
     }
+
+    private var catalog: Catalog { store.catalog }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -22,7 +25,7 @@ struct HomeView: View {
                 Backdrop(title: featured)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 30) {
-                        HeroInfo(title: featured, onPlay: { playing = featured }, onMore: { path.append(featured) })
+                        HeroInfo(title: featured, onPlay: { play(featured) }, onMore: { path.append(featured) })
                             .frame(height: 520, alignment: .bottomLeading)
                         ForEach(catalog.rails) { rail in
                             RailView(
@@ -39,7 +42,21 @@ struct HomeView: View {
                 }
             }
             .navigationDestination(for: Title.self) { DetailsView(title: $0) { path.append($0) } }
-            .fullScreenCover(item: $playing) { PlayerView(title: $0) }
+            .fullScreenCover(item: $playing) { PlayerView(item: $0) }
+            .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {}
+            .task {
+                // Swap in the API catalogue once it has published titles.
+                await store.loadHome()
+                if store.live, let first = catalog.title(catalog.hero.first ?? "") { featured = first }
+            }
+        }
+    }
+
+    private func play(_ t: Title) {
+        Task {
+            do {
+                if let item = try await store.playItem(for: t) { playing = item } else { notice = "\(t.title) is coming soon to IMAXX TV" }
+            } catch { notice = error.localizedDescription }
         }
     }
 }
@@ -51,12 +68,10 @@ struct Backdrop: View {
             Theme.bg
             HStack {
                 Spacer()
-                if let img = Media.image(title.landscapeArt) {
-                    Image(uiImage: img).resizable().scaledToFill()
-                        .frame(width: 1380, height: 810).clipped()
-                        .id(title.id)
-                        .transition(.opacity)
-                }
+                ArtImage(path: title.bannerArt ?? title.landscapeArt)
+                    .frame(width: 1380, height: 810).clipped()
+                    .id(title.id)
+                    .transition(.opacity)
             }
             .frame(maxHeight: .infinity, alignment: .top)
             LinearGradient(
@@ -86,7 +101,9 @@ struct HeroInfo: View {
             Text(title.metaLine).font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.muted)
             Text(title.synopsis).font(.system(size: 24)).foregroundStyle(Theme.muted).lineLimit(3)
             HStack(spacing: 24) {
-                if title.trailer != nil { GoldButton(label: "Play Trailer", systemImage: "play.fill", action: onPlay) }
+                if title.canPlay {
+                    GoldButton(label: title.fromApi ? "Play" : "Play Trailer", systemImage: "play.fill", action: onPlay)
+                }
                 GoldButton(label: "More Info", systemImage: "info.circle", action: onMore)
             }
             .padding(.top, 16)
@@ -102,34 +119,42 @@ struct DetailsView: View {
     let title: Title
     /// Opens another title (pushes onto the caller's NavigationStack).
     var onOpen: (Title) -> Void = { _ in }
-    @State private var playing: Title?
+    @ObservedObject private var store = CatalogStore.shared
+    @State private var detail: Title?
+    @State private var episodes: [CatalogueAPI.Episode] = []
+    @State private var more: [Title] = []
+    @State private var error: String?
+    @State private var playing: PlayItem?
+    @State private var notice: String?
     @State private var added = false
 
     var body: some View {
-        let c = Catalog.shared
-        let similar = c.all.filter { $0.id != title.id && !Set($0.genres).isDisjoint(with: title.genres) }
-        let more = similar.isEmpty ? c.all.filter { $0.id != title.id } : similar
+        let t = detail ?? title
         ZStack(alignment: .topLeading) {
-            Backdrop(title: title)
+            Backdrop(title: t)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if title.original {
+                    if t.original {
                         Text("IMAXX ORIGINAL").font(.system(size: 20, weight: .semibold)).tracking(4).foregroundStyle(Theme.gold)
                     }
-                    Text(title.title).font(.system(size: 64, weight: .heavy)).foregroundStyle(Theme.text)
-                    Text([String(title.year), title.rating, title.duration, title.language].joined(separator: "   "))
+                    Text(t.title).font(.system(size: 64, weight: .heavy)).foregroundStyle(Theme.text)
+                    Text([t.year > 0 ? String(t.year) : "", t.rating, t.duration, t.language].filter { !$0.isEmpty }
+                        .joined(separator: "   "))
                         .font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.muted)
-                    Text(title.genres.joined(separator: " · ")).font(.system(size: 20)).foregroundStyle(Theme.muted)
-                    Text(title.synopsis).font(.system(size: 24)).foregroundStyle(Theme.muted).lineLimit(5)
-                    Text("Starring: \(title.starring.joined(separator: ", "))" + (title.director.map { "\nDirector: \($0)" } ?? ""))
+                    Text(t.genres.joined(separator: " · ")).font(.system(size: 20)).foregroundStyle(Theme.muted)
+                    if let error {
+                        Text(error).font(.system(size: 22, weight: .semibold)).foregroundStyle(.red)
+                    }
+                    Text(t.synopsis).font(.system(size: 24)).foregroundStyle(Theme.muted).lineLimit(5)
+                    Text([t.starring.isEmpty ? nil : "Starring: \(t.starring.joined(separator: ", "))",
+                          t.director.map { "Director: \($0)" }].compactMap { $0 }.joined(separator: "\n"))
                         .font(.system(size: 20)).foregroundStyle(Theme.muted).lineLimit(3)
                     HStack(spacing: 24) {
-                        if title.trailer != nil {
-                            GoldButton(label: title.progress > 0 ? "Resume" : "Play Trailer", systemImage: "play.fill") {
-                                playing = title
-                            }
+                        if t.canPlay {
+                            GoldButton(label: t.fromApi ? "Play" : (t.progress > 0 ? "Resume" : "Play Trailer"),
+                                       systemImage: "play.fill") { play(t) }
                         }
-                        // TODO(api): save to the profile's list.
+                        // TODO(api): /me/watchlist needs the TV sign-in (code login) first.
                         GoldButton(label: added ? "In My List" : "My List", systemImage: added ? "checkmark" : "plus") {
                             added = true
                         }
@@ -141,32 +166,90 @@ struct DetailsView: View {
                 .padding(.top, 40)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
+                if !episodes.isEmpty {
+                    EpisodeRail(episodes: episodes, title: t) { play(t) }.padding(.top, 80)
+                }
                 RailView(title: "More Like This", items: more, onOpen: onOpen)
-                    .padding(.top, 100)
+                    .padding(.top, episodes.isEmpty ? 100 : 30)
             }
         }
-        .fullScreenCover(item: $playing) { PlayerView(title: $0) }
+        .fullScreenCover(item: $playing) { PlayerView(item: $0) }
+        .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {}
+        .task {
+            if title.fromApi {
+                do {
+                    let (d, eps) = try await store.detail(title)
+                    detail = d
+                    episodes = eps
+                } catch let e as APIError {
+                    self.error = e.code == "TITLE_NOT_FOUND" ? "This title isn't available." : e.message
+                } catch {}
+            }
+            more = await store.similar(title)
+        }
+    }
+
+    private func play(_ t: Title) {
+        Task {
+            do {
+                if let item = try await store.playItem(for: t) { playing = item } else { notice = "\(t.title) is coming soon to IMAXX TV" }
+            } catch { notice = error.localizedDescription }
+        }
+    }
+}
+
+/// Episodes of the first season: thumbnail + "1. Pilot".
+struct EpisodeRail: View {
+    let episodes: [CatalogueAPI.Episode]
+    let title: Title
+    let onPlay: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Episodes").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.text).padding(.leading, Theme.safeX)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: Theme.gap) {
+                    ForEach(episodes) { e in
+                        Button(action: onPlay) {
+                            ZStack(alignment: .bottomLeading) {
+                                LinearGradient(colors: [Color(hex: title.palette.a), Color(hex: title.palette.b)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                                ArtImage(path: e.thumbnailUrl ?? title.landscapeArt)
+                                LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom)
+                                Text("\(e.episodeNumber). \(e.title)\(e.isFree == true ? "  · FREE" : "")")
+                                    .font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.text).padding(14)
+                            }
+                            .frame(width: Theme.wideSize.width, height: Theme.wideSize.height)
+                            .clipped()
+                        }
+                        .buttonStyle(.card)
+                    }
+                }
+                .padding(.horizontal, Theme.safeX)
+                .padding(.vertical, 30)
+            }
+            .scrollClipDisabled()
+        }
     }
 }
 
 // MARK: - Player
 
 /// Native tvOS player: Siri Remote / any remote play-pause, scrubbing and Menu/Back work out of the box.
-/// TODO(video): switch to HLS + FairPlay DRM (docs/platform-parity.md §4).
+/// Plays the API's signed HLS links (AVPlayer) or bundled files.
+/// TODO(video): FairPlay DRM for the main video (docs/platform-parity.md §4).
 struct PlayerView: UIViewControllerRepresentable {
-    let title: Title
+    let item: PlayItem
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
-        if let url = title.trailerURL {
-            let item = AVPlayerItem(url: url)
-            let meta = AVMutableMetadataItem()
-            meta.identifier = .commonIdentifierTitle
-            meta.value = title.title as NSString
-            item.externalMetadata = [meta]
-            vc.player = AVPlayer(playerItem: item)
-            vc.player?.play()
-        }
+        let playerItem = AVPlayerItem(url: item.url)
+        let meta = AVMutableMetadataItem()
+        meta.identifier = .commonIdentifierTitle
+        meta.value = item.label as NSString
+        playerItem.externalMetadata = [meta]
+        vc.player = AVPlayer(playerItem: playerItem)
+        vc.player?.play()
         return vc
     }
 
@@ -180,18 +263,11 @@ struct PlayerView: UIViewControllerRepresentable {
 // MARK: - Search
 
 struct SearchView: View {
+    @ObservedObject private var store = CatalogStore.shared
     @State private var query = ""
     @State private var path: [Title] = []
-
-    private var results: [Title] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let all = Catalog.shared.all
-        guard !q.isEmpty else { return all }
-        return all.filter {
-            $0.title.lowercased().contains(q) || $0.genres.contains { $0.lowercased().contains(q) }
-                || $0.starring.contains { $0.lowercased().contains(q) }
-        }
-    }
+    @State private var results: [Title] = CatalogStore.shared.catalog.all
+    @State private var message: String?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -206,9 +282,23 @@ struct SearchView: View {
                     }
                 }
                 .padding(Theme.safeX)
+                if let message {
+                    Text(message).font(.system(size: 24)).foregroundStyle(Theme.muted)
+                }
             }
             // Native tvOS search keyboard (also supports Siri dictation and the iPhone keyboard).
             .searchable(text: $query, prompt: "Titles, genres, cast")
+            .task(id: query) {
+                // GET /search after a pause in typing (bundled titles until the API has some).
+                if store.live { try? await Task.sleep(for: .milliseconds(400)) }
+                guard !Task.isCancelled else { return }
+                do {
+                    results = try await store.search(query)
+                    message = results.isEmpty && !query.isEmpty ? "No titles match \"\(query)\"." : nil
+                } catch let e as APIError {
+                    message = e.code == "RATE_LIMITED" ? "Too many searches. Try again soon." : e.message
+                } catch {}
+            }
             .navigationDestination(for: Title.self) { DetailsView(title: $0) { path.append($0) } }
         }
     }
@@ -216,19 +306,26 @@ struct SearchView: View {
 
 // MARK: - My Space
 
-/// TODO(api): profile list + watch history from the backend.
+/// Bundled list until the API has titles. TODO(api): /me/watchlist, /me/continue-watching
+/// and /me/history need the TV sign-in (code login) + a profile.
 struct MyListView: View {
+    @ObservedObject private var store = CatalogStore.shared
     @State private var path: [Title] = []
 
     var body: some View {
-        let all = Catalog.shared.all
+        let all = store.catalog.all
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
+                    if store.live {
+                        Text("Sign in to see your list and continue watching.")
+                            .font(.system(size: 28)).foregroundStyle(Theme.muted).padding(.leading, Theme.safeX)
+                    } else {
                     RailView(title: "Continue Watching", items: all.filter { $0.progress > 0 }, style: "continue") {
                         path.append($0)
                     }
                     RailView(title: "My List", items: all.filter { $0.original }) { path.append($0) }
+                    }
                 }
                 .padding(.vertical, 40)
             }

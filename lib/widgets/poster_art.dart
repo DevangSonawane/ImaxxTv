@@ -5,9 +5,10 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../data/mock_data.dart';
 import '../theme/app_theme.dart';
+import 'art_image.dart';
 
-/// Generated, deterministic placeholder artwork for a title (no network images).
-/// Swap for `Image.network(media.posterUrl)` once the API lands.
+/// Key art for a title: API image URL or bundled asset, with generated,
+/// deterministic placeholder artwork while it loads or when there is none.
 class PosterArt extends StatelessWidget {
   const PosterArt({
     super.key,
@@ -86,7 +87,7 @@ class PosterArt extends StatelessWidget {
           if (art == null)
             painted
           else ...[
-            Image.asset(art, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => painted),
+            ArtImage(art, fallback: painted),
             if (drawTitle)
               const DecoratedBox(
                 decoration: BoxDecoration(
