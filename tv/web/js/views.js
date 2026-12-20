@@ -183,14 +183,65 @@
       '</div>';
   }
 
-  /* Signed in: who, switch profile, sign out. Signed out: the device code ([s] from
-     Api.startSignIn). The QR code waits for a public verificationUrl. */
+  /* "₹99", "₹1,499", "₹15.10" (Indian digit grouping). */
+  function rupees(n) {
+    var p = (n === Math.round(n) ? String(n) : n.toFixed(2)).split('.'), d = p[0];
+    if (d.length > 3) d = d.slice(0, -3).replace(/\B(?=(\d{2})+$)/g, ',') + ',' + d.slice(-3);
+    return '₹' + d + (p[1] ? '.' + p[1] : '');
+  }
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function date(iso) { var d = new Date(iso); return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }
+
+  /* The account's plan ([e] from Api.entitlements). Plans are changed on the phone. */
+  function planCard(e) {
+    if (!e) return '';
+    var s = e.subscription, u = e.upcoming;
+    var mine = s && (s.source === 'razorpay' || s.source === 'trial');
+    return '<div class="plan"><div class="step">' + esc(s ? ((s.plan || {}).name || '') + ' plan' : 'No active plan') + '</div>' +
+      (s && s.endsAt ? '<div class="body">' + (s.autoRenew ? 'Renews on ' : 'Watch until ') + date(s.endsAt) + '</div>' : '') +
+      (u && u.plan ? '<div class="body next">' + esc(u.plan.name) + (u.startsAt ? ' starts on ' + date(u.startsAt) : ' starts next') + '</div>' : '') +
+      '<div class="body">' + (s && !mine ? 'This plan was given by support. Contact support to change it.'
+        : (s ? 'Change or cancel it' : 'Subscribe') + ' in the IMAXX app on your phone: My Space → Subscription') + '</div></div>';
+  }
+
+  /* The QR code of the activate page, or the logo until the backend has a public one. */
+  function qr(url, caption) {
+    var code = url && Qr.svg(url);
+    return code ? '<div class="qr">' + code + '<div class="caption">' + esc(caption) + '</div></div>'
+      : '<img class="logo" src="media/brand/logo.png" alt="">';
+  }
+
+  /* 402 PAYMENT_REQUIRED. [w] = { title, message, options, url, note }. No payment on a TV:
+     "Subscribe, rent for ₹49 (48 h) or buy for ₹149 to watch …", and how to do it on the phone. */
+  function paywall(w) {
+    var o = w.options || {}, ways = [];
+    if (o.subscription) ways.push('subscribe');
+    if (o.rent && o.rent.price != null) ways.push('rent for ' + rupees(o.rent.price) + (o.rent.windowHours ? ' (' + o.rent.windowHours + ' h)' : ''));
+    if (o.buy && o.buy.price != null) ways.push('buy for ' + rupees(o.buy.price));
+    var text = ways.length > 1 ? ways.slice(0, -1).join(', ') + ' or ' + ways[ways.length - 1] : ways.join('');
+    var verb = o.subscription || !ways.length ? 'subscribe' : 'watch';
+    var user = Api.user() || {}, who = user.email || user.phone || user.name;
+    var url = w.url && Qr.matrix(w.url) ? w.url : null;
+    return '<div class="signin paywall"><div class="steps">' +
+      '<div class="display" style="font-size:56px">' + (url ? 'Scan to ' : 'Use your phone to ') + verb + '</div>' +
+      '<div class="body">' + esc(text ? text.charAt(0).toUpperCase() + text.slice(1) + ' to watch ' + w.title + '.' : w.message) + '</div>' +
+      '<div class="step">1.&nbsp; ' + (url ? 'Scan the code, or open' : 'Open') + ' the IMAXX app on your phone</div>' +
+      '<div class="step">2.&nbsp; ' + (o.subscription || !ways.length ? 'Go to My Space → Subscription and choose a plan' : 'Find ' + esc(w.title) + ' and press Play') + '</div>' +
+      '<div class="step">3.&nbsp; It starts here by itself</div>' +
+      '<div class="body">' + (who ? 'Use the same account: ' + esc(who) : 'Use the account this TV is signed in with.') + '</div>' +
+      '<div class="buttons">' + button('checkpaid', '↻', 'I\'ve paid, check now') + button('closepaywall', '✕', 'Not now') + '</div>' +
+      '<div class="body note">' + esc(w.note || '') + '</div></div>' + qr(url, 'Scan to ' + verb) + '</div>';
+  }
+
+  /* Signed in: who, the plan, switch profile, sign out. Signed out: the device code ([s] from
+     Api.startSignIn), with a QR code once verificationUrlComplete is public. */
   function account(s) {
     var user = Api.user();
     if (user) {
       return '<div class="scroller"><div class="vrow" style="padding:40px 96px 0">' + heading('Account') +
         '<div class="step" style="margin:24px 0 12px;font-size:30px">Signed in as ' + esc(user.name || user.email || user.phone || 'you') + '</div>' +
         (Api.profile() ? '<div class="body">Watching as ' + esc(Api.profile().name) + '</div>' : '') +
+        planCard(Api.plan) +
         '<div class="buttons" style="margin-top:40px">' + button('profiles', '👤', 'Switch profile') + button('signout', '⎋', 'Sign out') + '</div></div></div>';
     }
     s = s || {};
@@ -203,7 +254,7 @@
       '<div class="step">2.&nbsp; Go to Account → Sign in on TV</div>' +
       '<div class="step">3.&nbsp; Enter this code</div>' + code +
       '<div class="buttons" style="margin-top:40px">' + button('newcode', '↻', s.error ? 'Try again' : 'Get a new code') + '</div>' +
-      '</div><img class="logo" src="media/brand/logo.png" alt=""></div>';
+      '</div>' + qr(s.qr, 'Scan to sign in') + '</div>';
   }
 
   var AVATARS = [['#F2C14E', '#C08A1E'], ['#3D7BF7', '#1C4FC2'], ['#E5484D', '#A61F2A'], ['#30A46C', '#18794E'],
@@ -242,6 +293,7 @@
     searchResults: searchResults,
     myList: myList,
     account: account,
+    paywall: paywall,
     profiles: profiles,
     pin: pin
   };

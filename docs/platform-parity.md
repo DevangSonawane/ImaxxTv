@@ -4,7 +4,7 @@
 > Every change to a screen, feature, API call or data model **must update this file in the same commit / PR**.
 > Goal: phones and every TV platform launch together — TV never lags behind.
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-20
 
 ---
 
@@ -34,7 +34,7 @@ Code for the big-screen UI goes under `lib/ui/tv/`, never under `lib/screens/tv/
 | `TIZ` | Samsung Tizen | Samsung smart TVs | Web TV app (plain HTML/JS) | `tv/web/` (+ `tv/web/tizen/`) | Samsung Seller Office | 🟡 v1 screens built, tested in a browser; needs Tizen Studio + Samsung certificate to package |
 | `WOS` | LG webOS | LG smart TVs | Web TV app | `tv/web/` (+ `tv/web/webos/`) | LG Seller Lounge | 🟡 same as Tizen; needs webOS CLI to package |
 | `TVOS` | Apple TV | Apple TV box | Native SwiftUI (Flutter has no official tvOS support) | `tv/apple/` | App Store (tvOS) | 🟡 v1 screens built, compiles for simulator (unsigned); not run — no tvOS simulator runtime installed; no Apple account yet |
-| `ROKU` | Roku | Roku sticks / Roku TVs | BrightScript + SceneGraph | `tv/roku/` | Roku Channel Store | 🟡 v1 screens written, zip builds; **not compiled/run yet** (no device / compiler) |
+| `ROKU` | Roku | Roku sticks / Roku TVs | BrightScript + SceneGraph | `tv/roku/` | Roku Channel Store | 🟡 v1 screens written, zip builds, passes the BrighterScript compiler check (2026-12-20); **not run on a Roku yet** |
 | `VDA` | VIDAA | Hisense, Vu | Web TV app, hosted | `tv/web/` (+ `tv/web/vidaa/`) | VIDAA partner portal | 🟡 same as Tizen; needs hosting + partner registration |
 | `JIO` | JioTele OS | Jio set-top boxes / TVs | ❓ check Jio partner requirements (Android TV APK or web app) | ❓ | Jio partner program | ⬜ |
 
@@ -72,7 +72,7 @@ One row per feature. When you add or change a feature on mobile, update its row 
 | F5 | OTP email login | `screens/auth/otp_screen.dart` | 🟡 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Large digit boxes, number keys on remote |
 | F6 | Google sign-in | `session.signInWithGoogle` | 🟡 | ❓ | ➖ | ➖ | ➖ | ➖ | Use code/QR login on TVs instead |
 | F7 | Forgot password / recovery | `screens/auth/forgot_password_screen.dart` | 🟡 | ➖ | ➖ | ➖ | ➖ | ➖ | TV: "reset on your phone" message |
-| F8 | **TV code login — TV side** (show code + QR, poll until approved) | — | ➖ | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | 🟡 API, not run | **TV-only.** `POST /auth/device/code` + poll `/auth/device/token`; an expired code is replaced by itself. Logic: `core/auth/device_sign_in.dart`, `tv/web/js/api.js`, `Session.swift`, `MainScene.brs`. Still to do: QR code of `verificationUrlComplete`, once the backend has a public activate URL (localhost today) |
+| F8 | **TV code login — TV side** (show code + QR, poll until approved) | — | ➖ | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | 🟡 API, not run | **TV-only.** `POST /auth/device/code` + poll `/auth/device/token`; an expired code is replaced by itself. Logic: `core/auth/device_sign_in.dart`, `tv/web/js/api.js`, `Session.swift`, `MainScene.brs`. QR code of `verificationUrlComplete` built on every TV; it stays hidden until the backend has a public activate URL (localhost today, S18) |
 | F9 | TV code login — phone side (approve code) | `account_screen.dart` → `session.approveTvCode` (`/auth/tv/approve`) | 🟡 | ➖ | ➖ | ➖ | ➖ | ➖ | Screen exists (code with or without the dash). To do: deep link `/activate?code=` + QR scan, once the website domain is confirmed |
 | F10 | Who's watching (profiles) | `screens/profiles/whos_watching_screen.dart` | 🟡 | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | 🟡 API, not run | Big avatars in a focus row (`tv_profiles_page.dart`, `Account.swift`, web `views.js`); a plain list on Roku |
 | F11 | Edit profile | `screens/profiles/edit_profile_screen.dart` | 🟡 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Could be phone-only in v1 — ❓ decide |
@@ -80,18 +80,23 @@ One row per feature. When you add or change a feature on mobile, update its row 
 | F13 | World switcher (TV world ↔ Bites) | `widgets/world_switcher.dart` | 🟡 | ❓ | ❓ | ❓ | ❓ | ❓ | Depends on Bites decision (F18) |
 | F14 | TV world — Home (hero + rails) | `screens/tv/tv_home_screen.dart`, `widgets/rails.dart` → `core/catalogue/` (`GET /home?platform=`) | 🟡 API (bundled fallback) | 🟡 API | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | Rows drawn generically from `/home` (`hero_banner`, `continue_watching`, `top10`, poster / landscape). Phone sends `platform=mobile`, Flutter TV `tv`; every TV app sends `tv`; personal rows appear once a profile is picked. Shows/Movies/Kids chips → `page=series/movies/kids` (phone only). Avoid heavy blur (`dart:ui`) on low-end TVs |
 | F15 | Details page | `screens/details_screen.dart` (`GET /titles/{slug}`, `…/seasons/{n}/episodes`, `…/similar`); coming-soon titles show "Coming soon" instead of Play; release date, audio/subtitle languages, writers/music, category chips (→ browse) | 🟡 API | 🟡 API | 🟡 API (seasons, episodes) | 🟡 same | 🟡 API (seasons, episodes), not run | 🟡 API (all episodes in one list), not run | Play / Resume / Trailer / My List as focusable buttons; seasons + episodes row; More like this. Age-limit 404 shows "not available". Cast → actor page only on phone (F24) |
-| F16 | Video / trailer player | `screens/trailer_player_screen.dart`, `core/player/playback_controller.dart` | 🟡 main video + trailer | 🟡 main video + trailer | 🟡 main video + trailer | 🟡 main video + trailer | 🟡 main video + trailer, not run | 🟡 main video + trailer, not run | Play = `GET /titles/{id}/play` / `/episodes/{id}/play`: signed HLS, starts at the resume point; a series plays the episode to resume, else its first. Session heartbeat every 60 s, `DELETE /playback/sessions/{id}` on close. A failed stream gets one new link (max once a minute), as signed links expire. 402 → the API's paywall message. Signed out → TV sign-in. Audio + subtitles: Flutter and web menus (web audio only where the TV exposes `audioTracks`), native menus on tvOS and Roku. Subtitles on Flutter / web use the `.vtt` file. No DRM at launch (§4) |
+| F16 | Video / trailer player | `screens/trailer_player_screen.dart`, `core/player/playback_controller.dart` | 🟡 main video + trailer | 🟡 main video + trailer | 🟡 main video + trailer | 🟡 main video + trailer | 🟡 main video + trailer, not run | 🟡 main video + trailer, not run | Play = `GET /titles/{id}/play` / `/episodes/{id}/play`: signed HLS, starts at the resume point; a series plays the episode to resume, else its first. Session heartbeat every 60 s, `DELETE /playback/sessions/{id}` on close. A failed stream gets one new link (max once a minute), as signed links expire. 402 → paywall (F29). Signed out → TV sign-in. Audio + subtitles: Flutter and web menus (web audio only where the TV exposes `audioTracks`), native menus on tvOS and Roku. Subtitles on Flutter / web use the `.vtt` file. No DRM at launch (§4) |
 | F17 | Clips (vertical swipe videos) | `screens/clips/clips_screen.dart`, `widgets/clip_gestures.dart` | 🟡 mock data | ❓ | ❓ | ❓ | ❓ | ❓ | Swipe-based. Options: ➖ on TV in v1, or ↑/↓ remote navigation in a 9:16 frame |
 | F18 | Bites world — home + player | `screens/bites/*` | 🟡 mock data | ❓ | ❓ | ❓ | ❓ | ❓ | Same question as Clips |
 | F19 | Search | `screens/search_screen.dart` (`GET /search`, `/search/suggest`) | 🟡 API | 🟡 API | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | Phone: type-ahead (250 ms) + submit, "Cast & crew" row, filter chips (type / genre / language / year) on results, paging, 429 message. TVs: on-screen keyboard → `/search` after a pause (no suggest/people row). Voice search on ATV/FTV/TVOS later |
 | F20 | My Space (my list, continue watching, history) | `screens/my_space_screen.dart` (`/me/watchlist`, `/me/continue-watching`, `/me/history`, `/me/recommendations`), `screens/me_list_screen.dart` (paged "See all"; history shows "Watched"; long-press removes) | 🟡 API | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | 🟡 API, not run | Continue watching, my list, history for the profile. Paged "See all", recommendations and remove from history are phone only. Cross-device resume works through F25 |
-| F21 | Account | `screens/account/account_screen.dart` | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | TV v1: view plan, switch profile, sign out. Rest on phone |
+| F21 | Account | `screens/account/account_screen.dart` | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | TV v1: view plan (F30), switch profile, sign out. Rest on phone |
 | F22 | Sign out / session restore | `core/auth/session.dart` | 🟡 | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | 🟡 API, not run | Tokens: keystore (Flutter), localStorage (web), keychain (tvOS), registry (Roku). TV sign-ins last 365 days and renew on refresh |
 | F23 | Browse grid ("See all", category / genre / language) | `screens/browse_screen.dart` (`GET /browse`, `/categories`, `/genres`, `/languages`), `widgets/filter_bar.dart` (type / genre / language / year + sort) | 🟡 API | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Phone: Categories chip → category grid, sort, paging. TV: needs a focusable grid page + category menu in the nav |
 | F24 | Actor / crew page | `screens/person_screen.dart` (`GET /people/{id}`) | 🟡 API | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Opened from cast names and search "Cast & crew". TV: needs focusable cast row on details + person page |
 | F25 | Player progress heartbeat (`PUT /me/progress`) | `core/catalogue/catalogue_repository.dart` `ProgressReporter`, wired in both Flutter players | 🟡 API | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | 🟡 API, not run | Every 15 s + pause / exit (and seek on Flutter and web), main video only. Separate from the 60 s playback-session heartbeat (F16) |
 | F26 | Age limit + kids home | API side (`X-Profile-Id`), `core/catalogue/catalogue_api.dart` | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 not run | 🟡 not run | Server filters by the profile; every TV app sends `X-Profile-Id` after "Who's watching" and reloads home |
 | F27 | Locked profile mid-session (`403 PROFILE_LOCKED` → PIN → `verify-pin` → retry) | `core/catalogue/catalogue_api.dart` (`onProfileLocked`), `main.dart` | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 not run | 🟡 not run | ATV/FTV: PIN pad, then the call is retried. Web / Apple / Roku: back to "Who's watching", where the PIN pad is. Cancel → Who's watching |
+| F28 | Plans, checkout and plan change (`GET /plans`, `/coupons/validate`, `/checkout/*`, `/subscriptions/change`) | `core/payments/`, `screens/payments/plans_screen.dart`, `checkout_screen.dart`, `change_plan_screen.dart` | 🟡 API, real payment not tested | ➖ | ➖ | ➖ | ➖ | ➖ | **No payment on a TV** (PAYMENTS_API_v2 §1): the phone or website buys and the TV unlocks. Phone: Razorpay, auto-renewal choice, coupons and trials, upgrade / downgrade with the server's preview. `--dart-define=RAZORPAY=false` hides every buy button (§6) |
+| F29 | Paywall (`402 PAYMENT_REQUIRED`, `details.options`) | `screens/payments/paywall_sheet.dart` | 🟡 API | 🟡 API | 🟡 API | 🟡 API | 🟡 API, not run | 🟡 API, not run | Phone: plans / rent / buy buttons, then the title plays. TV: "Scan to subscribe" with the sign-in QR (written steps until S18), prices as text, `GET /me/entitlements` every 10 s, then the title plays by itself. `tv_paywall_screen.dart` + `core/payments/unlock_watcher.dart`, web `Views.paywall`, `Payments.swift`, `MainScene.brs`. QR encoders: `tv/web/js/qr.js`, `tv/roku/source/qr.brs` |
+| F30 | My plan and my titles (`GET /me/entitlements`: plan, `upcoming`, rentals, purchases) | `screens/payments/subscription_screen.dart`, plan line in My Space | 🟡 API | 🟡 plan only | 🟡 plan only | 🟡 plan only | 🟡 plan only, not run | 🟡 plan only, not run | TV Account: plan, renewal or end date, "Basic starts on 20 Jan", and where to change it. Plans from support (`admin`) say "Contact support". Rented / bought titles are listed on the phone only |
+| F31 | Auto-renewal (view, cancel: `/me/autopay`, `/me/autopay/cancel`) | `screens/payments/subscription_screen.dart` | 🟡 API | ➖ | ➖ | ➖ | ➖ | ➖ | Managed on the phone or website; the TV points there |
+| F32 | Payment history + GST invoices (`/me/billing`, `…/invoice` PDF) | `screens/payments/billing_screen.dart` | 🟡 API | ➖ | ➖ | ➖ | ➖ | ➖ | A PDF is no use on a TV; phone or website |
 
 TV 🟡 above = v1 built on that platform (see §1 for how far each platform is verified). "API" = reads the Catalogue API
 (CATALOGUE_API.md, `lib/core/catalogue/` · `tv/web/js/api.js` · `tv/apple/ImaxxTV/Catalog.swift` · `tv/roku/components/CatalogueTask.*`)
@@ -129,7 +134,10 @@ TV code locations per feature: Flutter `lib/ui/tv/screens/` · web `tv/web/js/vi
 | S14 | Backend: CORS for the web TV app | The API sends no `Access-Control-Allow-Origin`, so VIDAA (hosted) and browser testing can't read it; check Tizen/webOS packaged origins too | ✅ any origin, checked on staging. The API still sends `Cross-Origin-Resource-Policy: same-origin` on streams, so web players must load them in CORS mode (`crossorigin="anonymous"`) |
 | S15 | Backend: the playback API (Part 8: `/titles/{id}/play`, episode playback) | Play currently opens the trailer everywhere; the heartbeat (F25) only runs for the main video | ✅ live; the success response has not been seen by us yet (needs a login) |
 | S16 | TV sign-in + profile pick on web / Apple / Roku | Without it those apps can only call the logged-out catalogue: no my list, continue watching, history, age limit, kids home | 🟡 built on all; Apple and Roku not run |
-| S17 | Backend: catalogue content on staging | Staging returns no titles / home rows, so every app shows the bundled fallback | ✅ demo titles live; plans not created, so paid titles answer 402 |
+| S17 | Backend: catalogue content on staging | Staging returns no titles / home rows, so every app shows the bundled fallback | ✅ demo titles live; one test plan ("Basic (test)" ₹99 / month), *Steel City* to rent or buy |
+| S18 | Backend: public `verificationUrl` / `verificationUrlComplete` | They point at `http://localhost:3000/activate`, so no TV can show a QR code. The apps show it by themselves once the URL is public | ⬜ waiting for the website domain |
+| S19 | Backend: document the answer of `POST /coupons/validate` | Not in PAYMENTS_API_v2; the phone app accepts several shapes and takes the real price from checkout | ⬜ |
+| S20 | Payments: one signed-in test on staging | Entitlements, billing, autopay and checkout answers have only been tested with the documented JSON, never with a real account | ⬜ needs a staging login |
 
 ---
 
@@ -171,6 +179,10 @@ TV code locations per feature: Flutter `lib/ui/tv/screens/` · web `tv/web/js/vi
 | VIDAA | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | JioTele OS | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
+**Payments in store builds:** Google Play and the App Store reject apps that sell digital subscriptions through an outside
+payment method such as Razorpay. The phone app has Razorpay **on** by default. Build the store version with
+`flutter build appbundle --dart-define=RAZORPAY=false`: it shows the plan, but no way to buy.
+
 ---
 
 ## 7. Open decisions
@@ -182,7 +194,8 @@ TV code locations per feature: Flutter `lib/ui/tv/screens/` · web `tv/web/js/vi
 | D3 | Do Clips / Bites ship on TV in v1? | | | |
 | D4 | Streaming + DRM provider | | | |
 | D5 | Who builds tvOS (Swift) and Roku (BrightScript)? In-house or contractor? | | | v1 written in this repo; someone must own testing on real Apple TV / Roku hardware |
-| D6 | In-app purchase / sign-up rules on Apple TV and Roku stores | | | |
+| D6 | In-app purchase / sign-up rules on Apple TV and Roku stores | | | No payment on TVs (PAYMENTS_API_v2 §1). Still to check: whether Apple and Roku accept the "Scan to subscribe" text |
+| D8 | Phone store builds: ship without buying (`RAZORPAY=false`), or add Google Play Billing / Apple In-App Purchase? | | before the first store submission | |
 | D7 | Target markets (India only, or global?) — affects Roku/VIDAA/Jio priority | | | |
 
 ---
@@ -196,3 +209,4 @@ TV code locations per feature: Flutter `lib/ui/tv/screens/` · web `tv/web/js/vi
 | 2026-12-18 | Catalogue API (CATALOGUE_API.md) wired end to end: home rows, title page + seasons/episodes, similar, HLS trailers, search + suggest, browse grid, actor page, my list, continue watching, history, recommendations, progress heartbeat (ready for Part 8). Bundled catalogue kept as fallback | AND IOS ATV FTV TIZ WOS VDA TVOS ROKU | F14–F16 F19 F20 F23–F26, S2 S9 S13–S17 |
 | 2026-12-18 | Catalogue API gaps closed (phone): PROFILE_LOCKED PIN + retry, browse/search filters from `/genres` + `/languages`, paged My List / History with "Watched", recommendations row (`basedOn`), coming-soon titles, extra title-page info. Backend request for TV drafted | ATV FTV TIZ WOS VDA TVOS ROKU | F15 F19 F20 F23 F27 |
 | 2026-12-18 | Backend TV work wired in: main-video playback with resume, session heartbeat, expired-link recovery, audio/subtitles; TV device-code sign-in, profiles, PIN pad, sign out; my list / continue watching / history / progress on web, Apple and Roku; season picker on web + Apple, episodes list on Roku | AND IOS ATV FTV TIZ WOS VDA TVOS ROKU | F8 F10 F12 F15 F16 F20 F22 F25–F27, S7 S14–S17 |
+| 2026-12-20 | Payments API v2 (PAYMENTS_API_v2.md). Phone: plans, Razorpay checkout, coupons and trials, rent / buy, plan change, auto-renewal, payment history, invoices. TVs: paywall with QR and automatic unlock, plan on Account, QR on sign-in. Website and admin panel are not in this repo. New backend contract: `/plans`, `/me/entitlements`, `/me/autopay`, `/me/billing`, `/checkout/*`, `/subscriptions/change`, `/coupons/validate` | AND IOS ATV FTV TIZ WOS VDA TVOS ROKU | F8 F16 F21 F28–F32, S17–S20, D6 D8 |

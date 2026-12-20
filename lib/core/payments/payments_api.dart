@@ -1,0 +1,79 @@
+import 'dart:typed_data';
+
+import '../api/api_client.dart';
+import 'models.dart';
+import 'payment_gateway.dart';
+
+/// Every Payments API call (PAYMENTS_API_v2.md). Screens use `Billing`, not this.
+class PaymentsApi {
+  PaymentsApi(this._api);
+  final ApiClient _api;
+
+  static Map<String, dynamic> _obj(dynamic d) => d is Map<String, dynamic> ? d : const {};
+  static String _seg(String s) => Uri.encodeComponent(s);
+
+  /// Active plans in display order (no login needed).
+  Future<List<Plan>> plans() async => [
+    for (final p in (await _api.get('/plans', auth: false) as List).whereType<Map<String, dynamic>>()) Plan.fromJson(p),
+  ];
+
+  Future<Entitlements> entitlements() async => Entitlements.fromJson(_obj(await _api.get('/me/entitlements')));
+
+  // ---------------------------------------------------------------- checkout
+
+  /// `400 COUPON_INVALID` with `details.reason`.
+  Future<CouponPreview> validateCoupon(String code, String planId) async => CouponPreview.fromJson(
+    code,
+    _obj(await _api.post('/coupons/validate', auth: true, body: {'code': code, 'planId': planId})),
+  );
+
+  /// `409 SUBSCRIPTION_ACTIVE` (use a plan change), `409 AUTOPAY_ACTIVE`.
+  Future<Checkout> buyPlan(String planId, {String? couponCode, bool autoRenew = true}) =>
+      _checkout('/checkout/subscription', {'planId': planId, 'couponCode': ?couponCode, 'autoRenew': autoRenew});
+
+  Future<Checkout> rent(String titleId) => _checkout('/checkout/rent', {'titleId': titleId});
+  Future<Checkout> buy(String titleId) => _checkout('/checkout/buy', {'titleId': titleId});
+
+  Future<Checkout> _checkout(String path, Map<String, dynamic> body) async =>
+      Checkout.fromJson(_obj(await _api.post(path, auth: true, body: body)));
+
+  /// Confirms a payment after Razorpay succeeded. Safe to call twice.
+  Future<void> verify(String paymentId, GatewayReceipt r) => _api.post(
+    '/checkout/verify',
+    auth: true,
+    body: {
+      'paymentId': paymentId,
+      'razorpayPaymentId': r.paymentId,
+      // One-time payments have an order, auto-renewing plans a subscription.
+      if (r.subscriptionId != null) 'razorpaySubscriptionId': r.subscriptionId else 'razorpayOrderId': ?r.orderId,
+      'razorpaySignature': r.signature,
+    },
+  );
+
+  // ---------------------------------------------------------------- plan change
+
+  /// The cost and a ready-to-show message. Creates nothing.
+  Future<PlanChange> previewChange(String planId, {required bool autoRenew}) async => PlanChange.fromJson(
+    _obj(await _api.get('/subscriptions/change/preview?planId=${_seg(planId)}&autoRenew=$autoRenew')),
+  );
+
+  Future<Checkout> changePlan(String planId, {required bool autoRenew}) =>
+      _checkout('/subscriptions/change', {'planId': planId, 'autoRenew': autoRenew});
+
+  // ---------------------------------------------------------------- account screens
+
+  /// Null when the account has no auto-renewal.
+  Future<Autopay?> autopay() async {
+    final d = await _api.get('/me/autopay');
+    return d is Map<String, dynamic> ? Autopay.fromJson(d) : null;
+  }
+
+  /// Access continues until `accessUntil`.
+  Future<void> cancelAutopay() => _api.post('/me/autopay/cancel', auth: true, body: const <String, dynamic>{});
+
+  Future<BillingPage> billing({int page = 1, int limit = 20}) async =>
+      BillingPage.fromJson(_obj(await _api.get('/me/billing?page=$page&limit=$limit')));
+
+  /// The invoice PDF.
+  Future<Uint8List> invoice(String billingId) => _api.getBytes('/me/billing/${_seg(billingId)}/invoice');
+}

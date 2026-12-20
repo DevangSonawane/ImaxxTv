@@ -11,6 +11,7 @@ import '../data/mock_data.dart';
 import '../theme/app_theme.dart';
 import '../widgets/clip_gestures.dart';
 import 'bites/bites_player_screen.dart';
+import 'payments/paywall_sheet.dart';
 
 void _notice(BuildContext context, String text) => ScaffoldMessenger.maybeOf(context)
   ?..hideCurrentSnackBar()
@@ -285,8 +286,8 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
   }
 }
 
-/// What every "Play" does. API titles: the main video from the resume point (a
-/// title the plan doesn't cover shows the API's paywall message). Bundled titles:
+/// What every "Play" does. API titles: the main video from the resume point (a title the
+/// account can't watch opens the paywall, and plays once it is unlocked). Bundled titles:
 /// the trailer if bundled, else its Shorts in the IMAXX MINI player, else a notice.
 Future<void> playTitle(BuildContext context, Media m, {Episode? episode}) async {
   final nav = Navigator.of(context);
@@ -294,7 +295,10 @@ Future<void> playTitle(BuildContext context, Media m, {Episode? episode}) async 
   try {
     src = await catalogue.play(m, episode: episode);
   } on ApiException catch (e) {
-    if (context.mounted) _notice(context, e.message);
+    if (!context.mounted) return;
+    if (e.status != 402) return _notice(context, e.message);
+    final unlocked = await showPaywall(context, m, e);
+    if (unlocked && context.mounted) await playTitle(context, m, episode: episode);
     return;
   }
   if (!context.mounted) return catalogue.discard(src);

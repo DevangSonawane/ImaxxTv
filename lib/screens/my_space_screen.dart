@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../core/auth/session.dart';
 import '../core/catalogue/catalogue_repository.dart';
+import '../core/payments/billing.dart';
 import '../data/mock_data.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/rails.dart';
 import 'account/account_screen.dart';
 import 'me_list_screen.dart';
+import 'payments/subscription_screen.dart';
 import 'profiles/profile_avatar.dart';
 
 class MySpaceScreen extends StatefulWidget {
@@ -111,8 +113,11 @@ class _MySpaceScreenState extends State<MySpaceScreen> {
           },
         ),
         const SizedBox(height: 4),
-        Center(
-          child: Text('Premium · 4K + Dolby Atmos', style: AppText.caption.copyWith(color: AppColors.gold)),
+        ListenableBuilder(
+          listenable: billing,
+          builder: (context, _) => Center(
+            child: Text(_planLine, style: AppText.caption.copyWith(color: AppColors.gold)),
+          ),
         ),
         const SizedBox(height: 20),
         _tile(Icons.notifications_none_rounded, 'Notifications', 'New arrivals & reminders', gradient),
@@ -125,7 +130,13 @@ class _MySpaceScreenState extends State<MySpaceScreen> {
           PosterRail(title: 'Watch History', items: _history, onSeeAll: () => openMeList(context, MeList.history)),
         if (_recommended.isNotEmpty) PosterRail(title: _recommendedTitle, items: _recommended),
         const SizedBox(height: 12),
-        _tile(Icons.workspace_premium_outlined, 'Subscription', 'Manage your plan', gradient),
+        _tile(
+          Icons.workspace_premium_outlined,
+          'Subscription',
+          'Your plan, rentals and payments',
+          gradient,
+          () => Navigator.of(context).push(SmoothRoute(const SubscriptionScreen())),
+        ),
         _tile(Icons.people_outline_rounded, 'Switch Profiles', 'Who\'s watching?', gradient, session.switchProfile),
         _tile(
           Icons.manage_accounts_outlined,
@@ -139,6 +150,14 @@ class _MySpaceScreenState extends State<MySpaceScreen> {
         _tile(Icons.logout_rounded, 'Sign Out', session.user?.handle ?? '', gradient, session.logout),
       ],
     );
+  }
+
+  /// "Premium · 4K", or that there is no plan; blank until it is known.
+  String get _planLine {
+    final e = billing.entitlements;
+    if (e == null) return '';
+    final plan = e.subscription?.plan;
+    return plan == null ? 'No active plan' : [plan.name, ?plan.maxQuality].join(' · ');
   }
 
   Widget _tile(IconData icon, String title, String sub, Gradient g, [VoidCallback? onTap]) => Padding(

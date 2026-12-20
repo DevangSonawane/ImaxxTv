@@ -34,6 +34,12 @@ final class TVSession: ObservableObject {
     /// Shown once on the next screen ("You were signed out…").
     @Published var notice: String?
 
+    /// The last entitlements (Account tab, paywall).
+    @Published private(set) var plan: Entitlements?
+    /// The open paywall, and the one whose title plays once it has closed.
+    @Published var paywall: Paywall?
+    var unlocked: Paywall?
+
     private var saved: Saved? { didSet { Keychain.write(saved) } }
     private var refreshing: Task<Bool, Error>?
 
@@ -59,14 +65,18 @@ final class TVSession: ObservableObject {
         let deviceCode: String
         let userCode: String
         let verificationUrl: String?
+        let verificationUrlComplete: String?
         let expiresIn: Int?
         let interval: Int?
 
         /// Nil while the backend still points the activate page at localhost.
-        var publicUrl: String? {
-            guard let host = verificationUrl.flatMap(URL.init(string:))?.host, host != "localhost", host != "127.0.0.1"
-            else { return nil }
-            return verificationUrl
+        var publicUrl: String? { Self.ifPublic(verificationUrl) }
+        /// For the QR code: the activate page with the code filled in.
+        var qrUrl: String? { Self.ifPublic(verificationUrlComplete) }
+
+        private static func ifPublic(_ url: String?) -> String? {
+            guard let host = url.flatMap(URL.init(string:))?.host, host != "localhost", host != "127.0.0.1" else { return nil }
+            return url
         }
     }
 
@@ -151,6 +161,22 @@ final class TVSession: ObservableObject {
         clear()
     }
 
+    // MARK: Plan
+
+    @discardableResult
+    func loadPlan() async throws -> Entitlements {
+        let now = try await Entitlements.load()
+        if now != plan { plan = now }
+        return now
+    }
+
+    /// The paywall has closed: play if something was bought.
+    func paywallClosed() {
+        let p = unlocked
+        unlocked = nil
+        p?.retry()
+    }
+
     // MARK: Called by CatalogueAPI
 
     /// `401 TOKEN_EXPIRED`: one refresh shared by every waiting call (refresh tokens are single-use).
@@ -181,6 +207,7 @@ final class TVSession: ObservableObject {
     /// `403 PROFILE_LOCKED`: the 12-hour unlock ran out. Back to the profiles, where the PIN pad is.
     func locked() {
         guard stage == .watching else { return }
+        paywall = nil
         notice = "This profile is locked. Enter its PIN again."
         profile = nil
         stage = .choosingProfile
@@ -190,6 +217,8 @@ final class TVSession: ObservableObject {
         saved = nil
         profile = nil
         profiles = []
+        plan = nil
+        paywall = nil
         tab = .home
         stage = .signedOut
     }

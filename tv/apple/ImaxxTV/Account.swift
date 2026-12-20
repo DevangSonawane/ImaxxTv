@@ -14,6 +14,7 @@ struct AccountView: View {
                 if let p = session.profile {
                     Text("Watching as \(p.name)").font(.system(size: 24)).foregroundStyle(Theme.muted)
                 }
+                if let plan = session.plan { PlanCard(plan: plan) }
                 HStack(spacing: 24) {
                     GoldButton(label: "Switch profile", systemImage: "person.2.fill") { session.switchProfile() }
                     GoldButton(label: "Sign out", systemImage: "rectangle.portrait.and.arrow.right") {
@@ -26,6 +27,7 @@ struct AccountView: View {
             .foregroundStyle(Theme.text)
             .padding(Theme.safeX)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .task { _ = try? await session.loadPlan() }
         } else {
             SignInView()
         }
@@ -33,7 +35,7 @@ struct AccountView: View {
 }
 
 /// "Sign in with your phone": shows the device code and waits for the phone to approve it.
-/// The QR code of the activate page comes once the backend's `verificationUrl` is public.
+/// The QR code shows once the backend's `verificationUrlComplete` is public.
 struct SignInView: View {
     @State private var code: TVSession.DeviceCode?
     @State private var error: String?
@@ -73,9 +75,7 @@ struct SignInView: View {
                 .padding(.top, 20)
                 GoldButton(label: error == nil ? "Get a new code" : "Try again", systemImage: "arrow.clockwise") { attempt += 1 }
             }
-            if let logo = Media.image("brand/logo.png") {
-                Image(uiImage: logo).resizable().scaledToFit().frame(width: 360)
-            }
+            QRCode(url: code?.qrUrl, caption: "Scan to sign in")
         }
         .foregroundStyle(Theme.text)
         .padding(Theme.safeX)

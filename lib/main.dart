@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'core/auth/session.dart';
 import 'core/auth/token_store.dart';
 import 'core/catalogue/catalogue_repository.dart';
+import 'core/payments/billing.dart';
 import 'screens/auth/welcome_screen.dart';
 import 'screens/profiles/pin_sheet.dart';
 import 'screens/profiles/whos_watching_screen.dart';
@@ -23,6 +24,7 @@ Future<void> main() async {
     catalogue.platform = 'tv';
     TokenStore.tvPlatform = await TvPlatform.name();
     _watchProfile();
+    _watchBilling();
     runApp(const TvApp(restoreSession: true));
     return;
   }
@@ -31,7 +33,19 @@ Future<void> main() async {
   SystemChrome.setSystemUIOverlayStyle(AppTheme.overlayStyle);
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   _watchProfile();
+  _watchBilling();
   runApp(const ImaxxApp());
+}
+
+/// What the account can watch: loaded with the profile, and again whenever the app comes
+/// back, since a plan may have been bought on the phone or the website meanwhile.
+void _watchBilling() {
+  billing.attach(session);
+  AppLifecycleListener(
+    onResume: () {
+      if (session.stage == SessionStage.watching) billing.tryRefresh();
+    },
+  );
 }
 
 /// Drops the last profile's my-list state when another one starts watching.

@@ -11,6 +11,7 @@ import '../../../data/mock_data.dart';
 import '../../../theme/app_theme.dart';
 import '../tv_theme.dart';
 import '../widgets/tv_focusable.dart';
+import 'tv_paywall_screen.dart';
 import 'tv_sign_in_page.dart';
 
 void _tvNotice(BuildContext context, String text) => ScaffoldMessenger.maybeOf(context)
@@ -18,7 +19,7 @@ void _tvNotice(BuildContext context, String text) => ScaffoldMessenger.maybeOf(c
   ..showSnackBar(SnackBar(content: Text(text, style: TvText.bodyStrong)));
 
 /// Play on the big screen: the main video from the resume point. Signed out → the
-/// sign-in screen; not covered by the plan → the API's paywall message.
+/// sign-in screen; not covered by the account → "Scan to subscribe", then it plays.
 Future<void> tvPlay(BuildContext context, Media m, {Episode? episode}) =>
     _open(context, m, () => catalogue.play(m, episode: episode));
 
@@ -35,6 +36,9 @@ Future<void> _open(BuildContext context, Media m, Future<PlaySource?> Function()
     if (!context.mounted) return;
     if (e.code == CatalogueRepository.signInRequired) {
       await nav.push(TvSignInScreen.route());
+    } else if (e.status == 402) {
+      final unlocked = await nav.push(TvPaywallScreen.route(m, e));
+      if (unlocked == true && context.mounted) await _open(context, m, get);
     } else {
       _tvNotice(context, e.message);
     }

@@ -13,9 +13,10 @@
   var query = '';
   var detailsId = null;
   var searchTimer = null, searchSeq = 0;
-  var view = 'home';          // what is on screen: a tab, details, profiles or pin
+  var view = 'home';          // what is on screen: a tab, details, profiles, pin or paywall
   var signIn = {};            // the current device code (Account tab)
   var people = [], pin = null; // "Who's watching" list; { profile, typed } on the PIN pad
+  var wall = null;            // the open paywall: { title, options, from, retry, known, timer, … }
 
   // Lay out at 1920×1080 and scale to whatever the TV reports (720p, 1080p, 4K).
   function fit() {
@@ -38,13 +39,15 @@
 
   function render(name, id, data) {
     if (view === 'account' && name !== 'account') Api.stopSignIn();
+    if (name !== 'paywall') stopPaywall();
     view = name;
-    var full = view === 'details' || view === 'profiles' || view === 'pin';
+    var full = view === 'details' || view === 'profiles' || view === 'pin' || view === 'paywall';
     detailsId = view === 'details' ? id : null;
     nav.style.display = full ? 'none' : '';
     page.style.top = full ? '0' : '130px';
     if (view === 'profiles') { page.innerHTML = Views.profiles(data && data.list, data && data.error); setBackdrop(null); }
     else if (view === 'pin') { page.innerHTML = Views.pin(pin.profile.name, pin.typed.length, pin.error); setBackdrop(null); }
+    else if (view === 'paywall') { page.innerHTML = Views.paywall(wall); setBackdrop(null); }
     else if (view === 'home') { page.innerHTML = Views.home(); setBackdrop(Views.title(C.hero[0])); }
     else if (view === 'details') { page.innerHTML = Views.details(id); setBackdrop(Views.title(id)); }
     else if (view === 'search') { page.innerHTML = Views.search(query); setBackdrop(null); }
@@ -57,7 +60,7 @@
     history = [];
     setTabUI();
     render(name);
-    if (name === 'account' && !Api.user()) startSignIn();
+    if (name === 'account') { if (Api.user()) loadPlan(); else startSignIn(); }
     if (!keepFocus) Focus.first(name === 'home' ? '.hero .btn' : name === 'search' ? '.key' : '#page .focusable');
   }
 
@@ -76,6 +79,68 @@
   function loadMySpace() {
     if (!Api.live || !Api.profile()) return;
     Api.mySpace(function (d) { if (view === 'mylist' && !Player.isOpen()) redraw('mylist', d); });
+  }
+
+  function loadPlan() {
+    Api.entitlements(function (err) { if (!err && view === 'account') redraw('account'); });
+  }
+
+  /* ---- paywall (402): the phone or the website pays, this notices and plays ---- */
+
+  /* [err]: the 402; [retry]: plays the title again. */
+  function openPaywall(t, err, retry) {
+    var f = Focus.get();
+    var w = wall = {
+      id: t.id, title: t.title, message: err.message, options: (err.details && err.details.options) || {},
+      from: view, retry: retry, known: Api.plan && Api.fingerprint(Api.plan), url: null, note: '',
+      episode: f && f.getAttribute('data-episode')
+    };
+    render('paywall');
+    Focus.reset();
+    Focus.first('#page .btn');
+    w.timer = setInterval(function () { checkPaid(w); }, 10000);
+    checkPaid(w);
+    link(w);
+  }
+
+  // The QR code carries a sign-in code that runs out: replace it in time.
+  function link(w) {
+    Api.phoneLink(function (url, seconds) {
+      if (wall !== w || !url) return;
+      w.url = url;
+      redraw('paywall');
+      w.linkTimer = setTimeout(function () { link(w); }, seconds * 1000);
+    });
+  }
+
+  /* [asked]: the viewer pressed "I've paid, check now". */
+  function checkPaid(w, asked) {
+    Api.entitlements(function (err, e) {
+      if (wall !== w) return;
+      var now = err ? w.known : Api.fingerprint(e);
+      if (!err && w.known != null && now !== w.known) { closePaywall(); w.retry(); return; }
+      w.known = now;
+      if (!asked) return;
+      w.note = err ? err.message : 'Nothing new yet. It can take a minute after paying.';
+      redraw('paywall');
+    });
+  }
+
+  function stopPaywall() {
+    if (!wall) return;
+    clearInterval(wall.timer);
+    clearTimeout(wall.linkTimer);
+    wall = null;
+  }
+
+  function closePaywall() {
+    var w = wall;
+    stopPaywall();
+    if (w.from !== 'details') { showTab(tab); return; }
+    render('details', w.id);
+    Focus.reset();
+    var sel = w.episode ? '#page [data-episode="' + w.episode + '"]' : '.details .btn';
+    Focus.first(document.querySelector(sel) ? sel : '.details .btn');
   }
 
   /* ---- sign-in, profiles, PIN ---- */
@@ -212,7 +277,7 @@
   }
 
   var opening = false;
-  /* [ep] = { id, label } for an episode card. A 402 shows the API's paywall message. */
+  /* [ep] = { id, label } for an episode card. A 402 opens the paywall. */
   function play(t, trailerOnly, ep) {
     if (!t.fromApi) { Player.open(t); return; }
     if (!trailerOnly && !Api.profile()) { needSignIn(); return; }
@@ -222,6 +287,7 @@
     function opened(err, src) {
       opening = false;
       if (view !== from) { Api.endSession(src); return; } // left the page meanwhile
+      if (err && err.status === 402) { openPaywall(t, err, function () { play(t, trailerOnly, ep); }); return; }
       if (err || !src) { toast(err && err.code !== 'TRAILER_NOT_FOUND' ? err.message : t.title + ' is coming soon to IMAXX TV'); return; }
       Player.open(src, function () {
         // Fresh Resume label, episode progress and continue-watching row.
@@ -251,6 +317,7 @@
 
   function back() {
     if (Player.isOpen()) { Player.close(); return; }
+    if (view === 'paywall') { closePaywall(); return; }
     if (view === 'pin') { openProfiles(); return; }
     if (view === 'profiles') { if (Api.profile() || !Api.user()) showTab('home'); else Platform.exitApp(); return; }
     if (history.length) {
@@ -281,6 +348,8 @@
     else if (action === 'profiles') openProfiles();
     else if (action === 'profile') people.forEach(function (p) { if (p.id === id) openProfile(p); });
     else if (action === 'digit') digit(el.getAttribute('data-key'));
+    else if (action === 'checkpaid') checkPaid(wall, true);
+    else if (action === 'closepaywall') closePaywall();
     else if (action === 'newcode') startSignIn();
     else if (action === 'signout') Api.signOut(function () { showTab('home'); refreshHome(); });
     else if (action === 'type' || action === 'backspace' || action === 'clear') {

@@ -10,6 +10,7 @@ Account / TV sign-in. Uses native tvOS pieces: card focus effect, top tab bar,
 | `ImaxxTV/ImaxxTVApp.swift` | Entry + tab bar |
 | `ImaxxTV/Catalog.swift` | Catalogue API client + `CatalogStore` (falls back to `Media/catalog.json` while the API has no titles) |
 | `ImaxxTV/Session.swift` | Device-code sign-in, profiles, token refresh, keychain |
+| `ImaxxTV/Payments.swift` | Plan card, paywall ("Scan to subscribe", plays once the phone has paid), QR codes |
 | `ImaxxTV/Account.swift` | Account tab, sign-in code, Who's watching, PIN pad |
 | `ImaxxTV/Screens.swift` | Home, Details, Player, Search, My Space |
 | `ImaxxTV/Components.swift` | Art, rails, buttons |
@@ -32,6 +33,6 @@ To run it you need a tvOS simulator runtime (Xcode → Settings → Components �
 account yet. When the company account exists, set `DEVELOPMENT_TEAM` (target
 ImaxxTV → Signing & Capabilities) and change the bundle ID `tv.imaxx.appletv`
 if needed. Also still needed: tvOS app icon + Top Shelf image (layered brand
-assets), a QR code on the sign-in page (waits for a public activate URL). No DRM at launch.
+assets), QR codes on the sign-in and paywall pages (built, hidden until the activate URL is public). No DRM at launch.
 
 Sign-in, profiles and main-video playback compile but have not been run.

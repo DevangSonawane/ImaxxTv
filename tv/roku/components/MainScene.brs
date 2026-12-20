@@ -9,7 +9,7 @@ sub init()
     m.tabNames = ["Home", "Search", "My Space", "Account"]
     m.pages = ["homePage", "searchPage", "mylistPage", "accountPage"]
     m.tab = 0
-    m.area = "page"      ' nav | page | details | player | profiles | pin
+    m.area = "page"      ' nav | page | details | player | profiles | pin | paywall
     m.navIndex = 0
     m.detailsId = invalid
     m.returnFocus = invalid
@@ -27,6 +27,8 @@ sub init()
     m.playing = invalid     ' the main video on screen: title, episode, session
     m.playSeq = 0
     m.reloadedAt = 0
+    m.plan = invalid        ' the last entitlements
+    m.wall = invalid        ' the open paywall: { what, from, options, message }
 
     m.backdrop = m.top.findNode("backdrop")
     m.rails = m.top.findNode("rails")
@@ -42,6 +44,9 @@ sub init()
     m.pinPad = m.top.findNode("pinPad")
     m.pollTimer = m.top.findNode("pollTimer")
     m.beatTimer = m.top.findNode("beatTimer")
+    m.wButtons = m.top.findNode("wButtons")
+    m.unlockTimer = m.top.findNode("unlockTimer")
+    m.linkTimer = m.top.findNode("linkTimer")
     m.toastTimer = m.top.findNode("toastTimer")
     m.player.SetCertificatesFile("common:/certs/ca-bundle.crt")
     m.player.InitClientCertificates()
@@ -65,6 +70,9 @@ sub init()
     m.pinPad.observeField("pin", "onPin")
     m.pollTimer.observeField("fire", "onPoll")
     m.beatTimer.observeField("fire", "onBeat")
+    m.wButtons.observeField("buttonSelected", "onPaywallButton")
+    m.unlockTimer.observeField("fire", "checkPaid")
+    m.linkTimer.observeField("fire", "askLink")
     m.toastTimer.observeField("fire", "hideToast")
 
     showTab(0)
@@ -131,6 +139,8 @@ sub onApi(msg as Object)
     if res.kind = "code" then onDeviceCode(res)
     if res.kind = "poll" then onPolled(res)
     if res.kind = "me" then onMe(res)
+    if res.kind = "plan" then onPlan(res)
+    if res.kind = "link" then onLink(res)
     if res.kind = "profiles" then onProfiles(res)
     if res.kind = "profile" then onProfileOpened(res)
     if res.kind = "unlock" then onUnlocked(res)
@@ -543,6 +553,7 @@ sub forgetSession(message as String)
     m.session = invalid
     m.profile = invalid
     m.space = {}
+    m.plan = invalid
     saveSession()
     closeOverlays()
     showTab(0)
@@ -561,6 +572,8 @@ sub showAccount()
         watching = ""
         if m.profile <> invalid then watching = "Watching as " + m.profile.name
         m.top.findNode("accountProfile").text = watching
+        showPlan()
+        apiGet("plan", "/me/entitlements", { asked: false })
     else
         startSignIn()
     end if
@@ -577,6 +590,7 @@ sub stopSignIn()
     m.signSeq = m.signSeq + 1
     m.deviceCode = invalid
     m.pollTimer.control = "stop"
+    if m.wall = invalid then hideQr()
 end sub
 
 sub onDeviceCode(res as Object)
@@ -593,7 +607,8 @@ sub onDeviceCode(res as Object)
     ' The activate page still points at localhost on the backend: show it once it is public.
     note = "Press OK for a new code."
     url = res.data.verificationUrl
-    if url <> invalid and Instr(1, url, "localhost") = 0 then note = "Or go to " + url + "   ·   " + note
+    drawQr(res.data.verificationUrlComplete, "Scan to sign in")
+    if isPublic(url) then note = "Or go to " + url + "   ·   " + note
     m.top.findNode("signInNote").text = note
     pollIn(m.pollEvery)
 end sub
@@ -773,6 +788,7 @@ sub onUnlocked(res as Object)
 end sub
 
 sub closeOverlays()
+    stopPaywall()
     m.top.findNode("profilesPage").visible = false
     m.top.findNode("pinPage").visible = false
     m.top.findNode("nav").visible = true
@@ -1124,6 +1140,268 @@ sub needSignIn()
     toast("Sign in to watch")
 end sub
 
+' ---------- plans and paywall: the phone or the website pays, this channel only shows ----------
+
+' "₹99", "₹1,499", "₹15.10" (Indian digit grouping).
+function rupees(n as Dynamic) as String
+    whole = Int(n)
+    paise = Int((n - whole) * 100 + 0.5)
+    if paise = 100
+        whole = whole + 1
+        paise = 0
+    end if
+    s = whole.ToStr()
+    out = s
+    if whole >= 1000
+        out = Right(s, 3)
+        s = Left(s, Len(s) - 3)
+    else
+        s = ""
+    end if
+    while Len(s) > 0
+        part = s
+        if Len(s) > 2 then part = Right(s, 2)
+        out = part + "," + out
+        s = Left(s, Len(s) - Len(part))
+    end while
+    if paise > 0
+        p = paise.ToStr()
+        if paise < 10 then p = "0" + p
+        out = out + "." + p
+    end if
+    return Chr(8377) + out
+end function
+
+' "2027-01-20T…Z" → "20 Jan 2027"
+function shortDate(iso as String) as String
+    d = CreateObject("roDateTime")
+    d.FromISO8601String(iso)
+    d.ToLocalTime()
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    return d.GetDayOfMonth().ToStr() + " " + months[d.GetMonth() - 1] + " " + d.GetYear().ToStr()
+end function
+
+' Changes when anything was bought, changed, extended or ended.
+function fingerprint(e as Object) as String
+    out = ""
+    if e.subscription <> invalid
+        if e.subscription.plan <> invalid then out = out + textOf(e.subscription.plan.id)
+        out = out + " " + textOf(e.subscription.endsAt)
+    end if
+    if e.upcoming <> invalid and e.upcoming.plan <> invalid then out = out + "|" + textOf(e.upcoming.plan.id)
+    for each owned in [e.rentals, e.purchases]
+        if owned <> invalid
+            for each o in owned
+                if o.title <> invalid then out = out + "|" + textOf(o.title.id) + " " + textOf(o.expiresAt)
+            end for
+        end if
+    end for
+    return out
+end function
+
+function textOf(v as Dynamic) as String
+    if v = invalid then return ""
+    return v
+end function
+
+' GET /me/entitlements: the Account tab, and every 10 s on the paywall.
+sub onPlan(res as Object)
+    if m.session = invalid then return
+    before = m.plan
+    if res.ok
+        m.plan = res.data
+        if m.plan = invalid then m.plan = {}
+        if m.tab = 3 then showPlan()
+    end if
+    if m.wall = invalid then return
+    if res.ok and before <> invalid and fingerprint(before) <> fingerprint(m.plan)
+        what = m.wall.what
+        closePaywall()
+        requestPlay(what)
+        return
+    end if
+    if res.request.asked <> true then return
+    note = "Nothing new yet. It can take a minute after paying."
+    if not res.ok then note = res.error.message
+    m.top.findNode("wNote").text = note
+end sub
+
+sub showPlan()
+    name = ""
+    note = ""
+    if m.plan <> invalid
+        s = m.plan.subscription
+        u = m.plan.upcoming
+        if s = invalid
+            name = "No active plan"
+            note = "Subscribe in the IMAXX app on your phone: My Space → Subscription"
+        else
+            if s.plan <> invalid then name = textOf(s.plan.name) + " plan"
+            if s.endsAt <> invalid
+                if s.autoRenew = true then note = "Renews on " else note = "Watch until "
+                note = note + shortDate(s.endsAt) + Chr(10)
+            end if
+            if u <> invalid and u.plan <> invalid
+                note = note + textOf(u.plan.name)
+                if u.startsAt <> invalid then note = note + " starts on " + shortDate(u.startsAt) else note = note + " starts next"
+                note = note + Chr(10)
+            end if
+            if s.source = "razorpay" or s.source = "trial"
+                note = note + "Change or cancel it in the IMAXX app on your phone: My Space → Subscription"
+            else
+                note = note + "This plan was given by support. Contact support to change it."
+            end if
+        end if
+    end if
+    m.top.findNode("planName").text = name
+    m.top.findNode("planNote").text = note
+end sub
+
+' "Subscribe, rent for ₹49 (48 h) or buy for ₹149"; "" when the API gave no options.
+function waysToWatch(o as Object) as String
+    ways = []
+    if o.subscription = true then ways.Push("subscribe")
+    if o.rent <> invalid and o.rent.price <> invalid
+        way = "rent for " + rupees(o.rent.price)
+        if o.rent.windowHours <> invalid then way = way + " (" + o.rent.windowHours.ToStr() + " h)"
+        ways.Push(way)
+    end if
+    if o.buy <> invalid and o.buy.price <> invalid then ways.Push("buy for " + rupees(o.buy.price))
+    if ways.Count() = 0 then return ""
+    out = UCase(Left(ways[0], 1)) + Mid(ways[0], 2)
+    for i = 1 to ways.Count() - 1
+        if i = ways.Count() - 1 then out = out + " or " else out = out + ", "
+        out = out + ways[i]
+    end for
+    return out
+end function
+
+' 402 PAYMENT_REQUIRED for [what] (see requestPlay).
+sub openPaywall(what as Object, error as Object)
+    options = {}
+    if error.details <> invalid and error.details.options <> invalid then options = error.details.options
+    t = title(what.id)
+    ways = waysToWatch(options)
+    m.wall = { what: what, from: m.area, verb: "watch" }
+    step2 = "2.  Find " + t.title + " and press Play"
+    if options.subscription = true or ways = ""
+        m.wall.verb = "subscribe"
+        step2 = "2.  Go to My Space → Subscription and choose a plan"
+    end if
+    if ways = "" then ways = error.message else ways = ways + " to watch " + t.title + "."
+    m.top.findNode("wTitle").text = "Use your phone to " + m.wall.verb
+    m.top.findNode("wWhat").text = ways
+    m.top.findNode("wStep1").text = "1.  Open the IMAXX app on your phone"
+    m.top.findNode("wStep2").text = step2
+    m.top.findNode("wWho").text = "Use the account this TV is signed in with: " + m.session.name
+    m.top.findNode("wNote").text = ""
+    m.top.findNode(m.pages[m.tab]).visible = false
+    m.top.findNode("detailsPage").visible = false
+    m.top.findNode("nav").visible = false
+    m.backdrop.visible = false
+    m.top.findNode("paywallPage").visible = true
+    m.area = "paywall"
+    m.wButtons.setFocus(true)
+    m.unlockTimer.control = "start"
+    checkPaid()
+    askLink()
+end sub
+
+sub checkPaid()
+    if m.wall <> invalid then apiGet("plan", "/me/entitlements", { asked: false })
+end sub
+
+' A sign-in code for the QR code, replaced when it runs out. Not polled: this Roku is signed in.
+sub askLink()
+    if m.wall = invalid then return
+    device = { "deviceId": CreateObject("roDeviceInfo").GetChannelClientId(), "platform": "roku", "deviceName": "Roku", "appVersion": "1.0.0" }
+    apiSend("link", "POST", "/auth/device/code", { "device": device }, { open: true })
+end sub
+
+sub onLink(res as Object)
+    if m.wall = invalid or not res.ok then return
+    if not drawQr(res.data.verificationUrlComplete, "Scan to " + m.wall.verb) then return
+    m.top.findNode("wTitle").text = "Scan to " + m.wall.verb
+    m.top.findNode("wStep1").text = "1.  Scan the code, or open the IMAXX app on your phone"
+    if res.data.expiresIn <> invalid then m.linkTimer.duration = res.data.expiresIn
+    m.linkTimer.control = "start"
+end sub
+
+sub onPaywallButton()
+    if m.wButtons.buttonSelected = 0
+        apiGet("plan", "/me/entitlements", { asked: true })
+    else
+        closePaywall()
+    end if
+end sub
+
+sub stopPaywall()
+    if m.wall = invalid then return
+    m.wall = invalid
+    m.unlockTimer.control = "stop"
+    m.linkTimer.control = "stop"
+    hideQr()
+    m.top.findNode("paywallPage").visible = false
+end sub
+
+sub closePaywall()
+    from = m.wall.from
+    stopPaywall()
+    if from = "details"
+        m.area = "details"
+        m.backdrop.visible = true
+        m.top.findNode("detailsPage").visible = true
+        m.dButtons.setFocus(true)
+    else
+        m.top.findNode("nav").visible = true
+        showTab(m.tab)
+        focusPage()
+    end if
+end sub
+
+' False while the backend still points its activate page at localhost.
+function isPublic(url as Dynamic) as Boolean
+    return url <> invalid and Instr(1, url, "localhost") = 0 and Instr(1, url, "127.0.0.1") = 0
+end function
+
+' One rectangle per run of dark modules. False when there is nothing to show.
+function drawQr(url as Dynamic, caption as String) as Boolean
+    hideQr()
+    if not isPublic(url) then return false
+    rows = QrMatrix(url)
+    if rows = invalid then return false
+    n = rows.Count()
+    s = Int(400 / (n + 8))
+    edge = Int((400 - n * s) / 2)
+    modules = m.top.findNode("qrModules")
+    for y = 0 to n - 1
+        x = 0
+        while x < n
+            length = 0
+            while x + length < n and rows[y][x + length] = 1
+                length = length + 1
+            end while
+            if length > 0
+                r = modules.CreateChild("Rectangle")
+                r.color = "0x000000FF"
+                r.translation = [edge + x * s, edge + y * s]
+                r.width = length * s
+                r.height = s
+            end if
+            x = x + length + 1
+        end while
+    end for
+    m.top.findNode("qrCaption").text = caption
+    m.top.findNode("qr").visible = true
+    return true
+end function
+
+sub hideQr()
+    modules = m.top.findNode("qrModules")
+    modules.removeChildrenIndex(modules.getChildCount(), 0)
+    m.top.findNode("qr").visible = false
+end sub
+
 ' ---------- player ----------
 
 ' Main videos and trailers from the API are signed HLS; the Roku player has the audio and
@@ -1176,10 +1454,13 @@ end sub
 sub onPlay(res as Object)
     what = res.request.what
     if not res.ok
-        ' 402: the API's paywall message.
         if res.request.seq = m.playSeq
-            toast(res.error.message)
             if m.area = "player" then closePlayer()
+            if res.status = 402 and (m.area = "details" or m.area = "page" or m.area = "nav")
+                openPaywall(what, res.error)
+            else
+                toast(res.error.message)
+            end if
         end if
         return
     end if
@@ -1302,6 +1583,11 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
             return true
         end if
         return false
+    end if
+
+    if m.area = "paywall"
+        if key = "back" then closePaywall()
+        return true
     end if
 
     if m.area = "pin"

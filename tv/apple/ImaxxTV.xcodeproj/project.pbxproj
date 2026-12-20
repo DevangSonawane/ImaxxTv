@@ -13,6 +13,7 @@
 		0F0D2D27D6F7F5BCB0D3D6C6 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EFAD136305CC1AE2CE0B340 /* Components.swift */; };
 		3D062607EDFB7B4AE43559ED /* Screens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69B29194B5E398EB4B147838 /* Screens.swift */; };
 		5E551000000000000000A001 /* Account.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E551000000000000000B001 /* Account.swift */; };
+		5E551000000000000000A0F1 /* Payments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E551000000000000000B0F1 /* Payments.swift */; };
 		5E551000000000000000A000 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E551000000000000000B000 /* Session.swift */; };
 		20B2C7B84B44C3946847C68B /* Media in Resources */ = {isa = PBXBuildFile; fileRef = 4030CD38E2D7A796CF76E3BD /* Media */; };
 /* End PBXBuildFile section */
@@ -25,6 +26,7 @@
 		4EFAD136305CC1AE2CE0B340 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		69B29194B5E398EB4B147838 /* Screens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Screens.swift; sourceTree = "<group>"; };
 		5E551000000000000000B001 /* Account.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Account.swift; sourceTree = "<group>"; };
+		5E551000000000000000B0F1 /* Payments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Payments.swift; sourceTree = "<group>"; };
 		5E551000000000000000B000 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		4030CD38E2D7A796CF76E3BD /* Media */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Media; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -57,6 +59,7 @@
 				4EFAD136305CC1AE2CE0B340 /* Components.swift */,
 				69B29194B5E398EB4B147838 /* Screens.swift */,
 				5E551000000000000000B001 /* Account.swift */,
+				5E551000000000000000B0F1 /* Payments.swift */,
 				5E551000000000000000B000 /* Session.swift */,
 				4030CD38E2D7A796CF76E3BD /* Media */,
 			);
@@ -141,6 +144,7 @@
 				0F0D2D27D6F7F5BCB0D3D6C6 /* Components.swift in Sources */,
 				3D062607EDFB7B4AE43559ED /* Screens.swift in Sources */,
 				5E551000000000000000A001 /* Account.swift in Sources */,
+				5E551000000000000000A0F1 /* Payments.swift in Sources */,
 				5E551000000000000000A000 /* Session.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

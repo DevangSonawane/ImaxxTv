@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show SocketException;
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -76,6 +77,9 @@ class ApiClient {
   Future<dynamic> delete(String path, {bool auth = true, Map<String, String>? headers}) =>
       _send('DELETE', path, auth: auth, headers: headers);
 
+  /// A file answer (invoice PDF). Errors still come in the JSON envelope.
+  Future<Uint8List> getBytes(String path) async => await _send('GET', path, auth: true, bytes: true) as Uint8List;
+
   Future<dynamic> _send(
     String method,
     String path, {
@@ -83,8 +87,9 @@ class ApiClient {
     bool auth = false,
     Map<String, String>? headers,
     bool retried = false,
+    bool bytes = false,
   }) async {
-    final h = <String, String>{'Accept': 'application/json', ...?headers};
+    final h = <String, String>{'Accept': bytes ? '*/*' : 'application/json', ...?headers};
     if (body != null) h['Content-Type'] = 'application/json';
     if (auth) {
       final token = await _tokens.accessToken();
@@ -105,13 +110,16 @@ class ApiClient {
       throw ApiException(ApiException.network, 'Could not reach IMAXX TV. Check your connection.');
     }
 
+    final isJson = (res.headers['content-type'] ?? '').contains('json');
+    if (bytes && res.statusCode == 200 && !isJson) return res.bodyBytes;
+
     Map<String, dynamic>? json;
     try {
       final decoded = jsonDecode(utf8.decode(res.bodyBytes));
       if (decoded is Map<String, dynamic>) json = decoded;
     } catch (_) {}
 
-    if (json != null && json['success'] == true) return json['data'];
+    if (!bytes && json != null && json['success'] == true) return json['data'];
 
     final err = json?['error'] as Map<String, dynamic>?;
     final e = ApiException(
@@ -130,7 +138,9 @@ class ApiClient {
     if (auth && res.statusCode == 401) {
       if (e.code == 'TOKEN_EXPIRED' && !retried) {
         final fresh = await refresh();
-        if (fresh != null) return _send(method, path, body: body, auth: auth, headers: headers, retried: true);
+        if (fresh != null) {
+          return _send(method, path, body: body, auth: auth, headers: headers, retried: true, bytes: bytes);
+        }
         onSessionExpired?.call();
       } else if (_sessionDeadCodes.contains(e.code)) {
         onSessionExpired?.call();

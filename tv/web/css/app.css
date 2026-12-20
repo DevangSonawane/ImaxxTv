@@ -133,6 +133,18 @@ body { font-family: Inter, "Samsung One", "LG Smart UI", Roboto, Arial, sans-ser
 .code b { font-size: 64px; color: var(--gold); margin-right: 14px; align-self: center; }
 .signin .logo { width: 360px; }
 
+.signin .qr { width: 400px; text-align: center; }
+.signin .qr svg { display: block; width: 400px; height: 400px; border-radius: 16px; margin-bottom: 20px; }
+.paywall .steps { padding-right: 80px; }
+.paywall .body { margin-top: 16px; font-size: 28px; }
+.paywall .step { margin-top: 24px; }
+.paywall .buttons { margin-top: 40px; }
+.paywall .note { height: 40px; font-size: 24px; }
+.plan { width: 900px; margin-top: 32px; padding: 28px 32px; background: var(--surface); border-radius: 16px; }
+.plan .step { font-size: 30px; font-weight: 700; }
+.plan .body { margin-top: 8px; }
+.plan .next { color: var(--gold); }
+
 /* Who's watching + PIN */
 .who { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .who .people { display: flex; margin: 64px 0 48px; }

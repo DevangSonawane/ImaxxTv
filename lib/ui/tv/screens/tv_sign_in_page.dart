@@ -2,17 +2,31 @@ import 'package:flutter/material.dart';
 
 import '../../../core/auth/device_sign_in.dart';
 import '../../../core/auth/session.dart';
+import '../../../core/payments/billing.dart';
 import '../../../theme/app_theme.dart';
 import '../tv_theme.dart';
 import '../widgets/tv_focusable.dart';
+import '../widgets/tv_qr_code.dart';
 
 /// The Account tab: who is signed in, or "sign in with your phone".
-class TvAccountPage extends StatelessWidget {
+class TvAccountPage extends StatefulWidget {
   const TvAccountPage({super.key});
 
   @override
+  State<TvAccountPage> createState() => _TvAccountPageState();
+}
+
+class _TvAccountPageState extends State<TvAccountPage> {
+  @override
+  void initState() {
+    super.initState();
+    // The plan may have been bought on the phone or the website meanwhile.
+    if (session.user != null) billing.tryRefresh();
+  }
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: session,
+    listenable: Listenable.merge([session, billing]),
     builder: (context, _) {
       final user = session.user;
       if (user == null) return const TvDeviceCodeView();
@@ -29,6 +43,7 @@ class TvAccountPage extends StatelessWidget {
               const SizedBox(height: 12),
               Text('Watching as ${profile.name}', style: TvText.body),
             ],
+            if (billing.entitlements != null) ...[const SizedBox(height: 40), const _TvPlan()],
             const SizedBox(height: 40),
             Row(
               children: [
@@ -44,6 +59,47 @@ class TvAccountPage extends StatelessWidget {
   );
 }
 
+/// The account's plan. Buying, changing and cancelling happen on the phone or the website:
+/// televisions never take payments.
+class _TvPlan extends StatelessWidget {
+  const _TvPlan();
+
+  @override
+  Widget build(BuildContext context) {
+    final sub = billing.subscription, next = billing.upcoming;
+    final ends = sub?.endsAt;
+    return Container(
+      width: 900,
+      padding: const EdgeInsets.all(32),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(16)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(sub == null ? 'No active plan' : '${sub.plan.name} plan', style: TvText.h2),
+          if (ends != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              '${sub!.autoRenew ? 'Renews on' : 'Watch until'} ${shortDate(ends, alwaysYear: true)}',
+              style: TvText.body,
+            ),
+          ],
+          if (next != null) ...[
+            const SizedBox(height: 8),
+            Text(next.line, style: TvText.bodyStrong.copyWith(color: AppColors.gold)),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            sub != null && !sub.isSelfServe
+                ? 'This plan was given by support. Contact support to change it.'
+                : '${sub == null ? 'Subscribe' : 'Change or cancel it'} in the IMAXX app on your phone: My Space → Subscription',
+            style: TvText.body,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Sign-in on its own screen, opened when someone presses Play signed out.
 class TvSignInScreen extends StatelessWidget {
   const TvSignInScreen({super.key});
@@ -56,8 +112,8 @@ class TvSignInScreen extends StatelessWidget {
 }
 
 /// Shows the code from `POST /auth/device/code` and waits for the phone to approve it.
-/// The QR code of the activate page comes once the backend's `verificationUrl` is a
-/// public address (today it is localhost).
+/// The QR code of the activate page shows once the backend's `verificationUrlComplete` is
+/// a public address (today it is localhost).
 class TvDeviceCodeView extends StatefulWidget {
   const TvDeviceCodeView({super.key, this.autofocus = false});
   final bool autofocus;
@@ -148,7 +204,7 @@ class _TvDeviceCodeViewState extends State<TvDeviceCodeView> {
               ],
             ),
           ),
-          Image.asset('assets/brand/logo.png', width: 360),
+          TvQrCode(url: code?.qrUrl, caption: 'Or scan to sign in'),
         ],
       ),
     );

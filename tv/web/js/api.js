@@ -48,6 +48,7 @@
   }
   function signedOut() {
     S = { deviceId: S.deviceId };
+    if (window.Api) Api.plan = null;
     store();
   }
 
@@ -138,8 +139,7 @@
     send('POST', '/auth/device/code', { device: device() }, function (err, c) {
       if (run !== signRun) return;
       if (err) return on({ error: err.message });
-      var url = /\/\/(localhost|127\.0\.0\.1)/.test(c.verificationUrl || '') ? null : c.verificationUrl;
-      on({ userCode: c.userCode, url: url });
+      on({ userCode: c.userCode, url: publicUrl(c.verificationUrl), qr: publicUrl(c.verificationUrlComplete) });
       var until = new Date().getTime() + (c.expiresIn || 600) * 1000;
       var every = (c.interval || 5) * 1000;
       function next(ms) { signTimer = setTimeout(poll, ms); }
@@ -158,6 +158,15 @@
         });
       }
       next(every);
+    });
+  }
+  /* Null while the backend still points its activate page at localhost. */
+  function publicUrl(url) { return !url || /\/\/(localhost|127\.0\.0\.1)/.test(url) ? null : url; }
+
+  /* A code for the QR on the paywall: cb(url, seconds it lasts). Not polled: this TV is signed in. */
+  function phoneLink(cb) {
+    send('POST', '/auth/device/code', { device: device() }, function (err, c) {
+      if (!err) cb(publicUrl(c.verificationUrlComplete), c.expiresIn || 600);
     });
   }
   function stopSignIn() { signRun++; clearTimeout(signTimer); }
@@ -205,6 +214,24 @@
       if (!err) t.inList = !!d.inWatchlist;
       cb(err, t.inList);
     });
+  }
+
+  /* ---- plans (PAYMENTS_API_v2.md): a TV shows them, the phone or the website pays ---- */
+
+  /* GET /me/entitlements → cb(err, { subscription, upcoming, rentals, purchases }). */
+  function entitlements(cb) {
+    get('/me/entitlements', function (err, d) {
+      if (!err) Api.plan = d || {};
+      cb(err, d || {});
+    });
+  }
+  /* Changes when anything was bought, changed, extended or ended. */
+  function fingerprint(e) {
+    var s = e.subscription || {}, u = e.upcoming || {};
+    function id(x) { return x && x.id; }
+    return JSON.stringify([id(s.plan), s.endsAt, id(u.plan), (e.rentals || []).concat(e.purchases || []).map(function (r) {
+      return [id(r.title), r.expiresAt];
+    })]);
   }
 
   /* ---- playback ---- */
@@ -423,6 +450,7 @@
 
   var Api = window.Api = {
     live: false,
+    plan: null, // the last entitlements
     onSignedOut: null,
     onLocked: null,
     user: function () { return S.accessToken ? S.user || {} : null; },
@@ -430,6 +458,9 @@
     leaveProfile: function () { S.profile = null; store(); },
     startSignIn: startSignIn,
     stopSignIn: stopSignIn,
+    phoneLink: phoneLink,
+    entitlements: entitlements,
+    fingerprint: fingerprint,
     signOut: signOut,
     profiles: profiles,
     unlock: unlock,

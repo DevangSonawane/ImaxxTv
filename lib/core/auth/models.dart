@@ -157,24 +157,31 @@ class DeviceCode {
     required this.deviceCode,
     required this.userCode,
     this.verificationUrl,
+    this.verificationUrlComplete,
     this.expiresIn = 600,
     this.interval = 5,
   });
 
   final String deviceCode, userCode;
-  final String? verificationUrl;
+  final String? verificationUrl, verificationUrlComplete;
   final int expiresIn, interval;
 
   /// The activate page, or null while the backend still points it at localhost.
-  String? get publicUrl {
-    final host = Uri.tryParse(verificationUrl ?? '')?.host ?? '';
-    return host.isEmpty || host == 'localhost' || host == '127.0.0.1' ? null : verificationUrl;
+  String? get publicUrl => _public(verificationUrl);
+
+  /// What the QR code holds: the activate page with the code filled in. Null like [publicUrl].
+  String? get qrUrl => _public(verificationUrlComplete) ?? publicUrl;
+
+  static String? _public(String? url) {
+    final host = Uri.tryParse(url ?? '')?.host ?? '';
+    return host.isEmpty || host == 'localhost' || host == '127.0.0.1' ? null : url;
   }
 
   factory DeviceCode.fromJson(Map<String, dynamic> j) => DeviceCode(
     deviceCode: j['deviceCode'] as String,
     userCode: j['userCode'] as String,
     verificationUrl: j['verificationUrl'] as String?,
+    verificationUrlComplete: j['verificationUrlComplete'] as String?,
     expiresIn: (j['expiresIn'] as num?)?.toInt() ?? 600,
     interval: (j['interval'] as num?)?.toInt() ?? 5,
   );

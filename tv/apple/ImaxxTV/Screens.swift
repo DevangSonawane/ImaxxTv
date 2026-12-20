@@ -1,16 +1,20 @@
 import AVKit
 import SwiftUI
 
-/// Play for every screen: signed out → Account tab; anything else the API refuses (such as
-/// `402` for a title the plan doesn't cover) → its message.
+/// Play for every screen: signed out → Account tab; `402` → the paywall, then plays
+/// again once something was bought; anything else the API refuses → its message.
 @MainActor
 func openPlayer(
-    _ get: () async throws -> PlayItem?, title: Title, playing: Binding<PlayItem?>, notice: Binding<String?>
+    _ get: @escaping @MainActor () async throws -> PlayItem?, title: Title, playing: Binding<PlayItem?>, notice: Binding<String?>
 ) async {
     do {
         if let item = try await get() { playing.wrappedValue = item } else { notice.wrappedValue = "\(title.title) is coming soon to IMAXX TV" }
     } catch let e as APIError where e.code == "SIGN_IN_REQUIRED" {
         if TVSession.shared.isSignedIn { TVSession.shared.switchProfile() } else { TVSession.shared.tab = .account }
+    } catch let e as APIError where e.status == 402 {
+        TVSession.shared.paywall = Paywall(title: title.title, error: e) {
+            Task { await openPlayer(get, title: title, playing: playing, notice: notice) }
+        }
     } catch { notice.wrappedValue = error.localizedDescription }
 }
 

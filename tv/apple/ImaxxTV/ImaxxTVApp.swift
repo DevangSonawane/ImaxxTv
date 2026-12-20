@@ -24,6 +24,7 @@ struct ImaxxTVApp: App {
             .background(Theme.bg)
             .preferredColorScheme(.dark)
             .tint(Theme.gold)
+            .fullScreenCover(item: $session.paywall, onDismiss: session.paywallClosed) { PaywallView(paywall: $0) }
             .notice($session.notice)
         }
     }

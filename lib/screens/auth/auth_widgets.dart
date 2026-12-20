@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/payments/payment_errors.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 
@@ -234,6 +235,8 @@ class LinkText extends StatelessWidget {
 
 /// Turns an API error into the line the user sees. Branches on `code`, never on message.
 String friendlyError(Object e) {
+  final payment = paymentError(e);
+  if (payment != null) return payment;
   if (e is! ApiException) return 'Something went wrong. Please try again.';
   switch (e.code) {
     case 'INVALID_CREDENTIALS':

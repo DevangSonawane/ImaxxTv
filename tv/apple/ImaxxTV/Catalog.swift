@@ -107,6 +107,8 @@ struct APIError: Error, LocalizedError {
     /// HTTP status; 0 when the API couldn't be reached.
     var status = -1
     var attemptsLeft: Int?
+    /// Ways to unlock the title, with `402 PAYMENT_REQUIRED`.
+    var options: PaywallOptions?
     var errorDescription: String? { message }
 }
 
@@ -125,9 +127,11 @@ enum CatalogueAPI {
             let details: Details?
             struct Details: Decodable {
                 let attemptsLeft: Int?
-                private enum K: String, CodingKey { case attemptsLeft }
+                let options: PaywallOptions?
+                private enum K: String, CodingKey { case attemptsLeft, options }
                 init(from d: Decoder) throws {
                     attemptsLeft = try? d.container(keyedBy: K.self).decode(Int.self, forKey: .attemptsLeft)
+                    options = try? d.container(keyedBy: K.self).decode(PaywallOptions.self, forKey: .options)
                 }
             }
         }
@@ -200,7 +204,7 @@ enum CatalogueAPI {
             if let none = Empty() as? T { return none }
         }
         throw APIError(code: env.error?.code ?? "BAD_RESPONSE", message: env.error?.message ?? "Something went wrong.",
-                       status: status, attemptsLeft: env.error?.details?.attemptsLeft)
+                       status: status, attemptsLeft: env.error?.details?.attemptsLeft, options: env.error?.details?.options)
     }
 
     struct Card: Decodable {

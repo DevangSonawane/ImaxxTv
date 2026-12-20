@@ -7,6 +7,7 @@
 <component name="MainScene" extends="Scene">
     <script type="text/brightscript" uri="MainScene.brs"/>
     <script type="text/brightscript" uri="pkg:/source/config.brs"/>
+    <script type="text/brightscript" uri="pkg:/source/qr.brs"/>
     <children>
         <Rectangle id="bg" width="1920" height="1080" color="0x0F0F11FF"/>
         <Poster id="backdrop" translation="[540, 0]" width="1380" height="810" loadDisplayMode="scaleToZoom"/>
@@ -102,7 +103,13 @@
                 <Label id="accountProfile" translation="[0, 130]" color="0xA6A6ACFF">
                     <Font role="font" uri="font:SystemFontFile" size="24"/>
                 </Label>
-                <ButtonGroup id="accountButtons" translation="[0, 200]" minWidth="360"
+                <Label id="planName" translation="[0, 200]" color="0xF5F5F4FF">
+                    <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+                </Label>
+                <Label id="planNote" translation="[0, 250]" lineSpacing="8" color="0xA6A6ACFF">
+                    <Font role="font" uri="font:SystemFontFile" size="24"/>
+                </Label>
+                <ButtonGroup id="accountButtons" translation="[0, 400]" minWidth="360"
                              buttons="[&quot;Switch profile&quot;, &quot;Sign out&quot;]"
                              textColor="0xF5F5F4FF" focusedTextColor="0x1A1405FF"
                              focusBitmapUri="pkg:/images/focus_ring.9.png"/>
@@ -159,6 +166,44 @@
                        color="0xF5F5F4FF" focusedColor="0xF2C14EFF"/>
         </Group>
 
+        <!-- 402: "Scan to subscribe". The phone or the website pays -->
+        <Group id="paywallPage" visible="false" translation="[96, 170]">
+            <Label id="wTitle" translation="[0, 0]" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="56"/>
+            </Label>
+            <Label id="wWhat" translation="[0, 90]" width="1120" wrap="true" maxLines="2" color="0xA6A6ACFF">
+                <Font role="font" uri="font:SystemFontFile" size="28"/>
+            </Label>
+            <Label id="wStep1" translation="[0, 200]" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+            </Label>
+            <Label id="wStep2" translation="[0, 250]" width="1120" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+            </Label>
+            <Label text="3.  It starts here by itself" translation="[0, 300]" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+            </Label>
+            <Label id="wWho" translation="[0, 360]" color="0xA6A6ACFF">
+                <Font role="font" uri="font:SystemFontFile" size="24"/>
+            </Label>
+            <ButtonGroup id="wButtons" translation="[0, 430]" minWidth="420"
+                         buttons="[&quot;I've paid, check now&quot;, &quot;Not now&quot;]"
+                         textColor="0xF5F5F4FF" focusedTextColor="0x1A1405FF"
+                         focusBitmapUri="pkg:/images/focus_ring.9.png"/>
+            <Label id="wNote" translation="[0, 640]" color="0xA6A6ACFF">
+                <Font role="font" uri="font:SystemFontFile" size="24"/>
+            </Label>
+        </Group>
+
+        <!-- The activate page as a QR code (sign-in and paywall), once its URL is public -->
+        <Group id="qr" visible="false" translation="[1360, 300]">
+            <Rectangle width="400" height="400" color="0xFFFFFFFF"/>
+            <Group id="qrModules"/>
+            <Label id="qrCaption" translation="[0, 420]" width="400" horizAlign="center" color="0xA6A6ACFF">
+                <Font role="font" uri="font:SystemFontFile" size="24"/>
+            </Label>
+        </Group>
+
         <Video id="player" width="1920" height="1080" visible="false" notificationInterval="1"/>
 
         <Group id="toast" visible="false" translation="[460, 940]">
@@ -169,6 +214,8 @@
         </Group>
 
         <Timer id="pollTimer" duration="5"/>
+        <Timer id="unlockTimer" duration="10" repeat="true"/>
+        <Timer id="linkTimer" duration="600"/>
         <Timer id="beatTimer" duration="60" repeat="true"/>
         <Timer id="toastTimer" duration="3"/>
     </children>
