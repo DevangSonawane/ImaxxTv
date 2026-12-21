@@ -5,6 +5,7 @@ import 'core/auth/session.dart';
 import 'core/auth/token_store.dart';
 import 'core/catalogue/catalogue_repository.dart';
 import 'core/payments/billing.dart';
+import 'core/settings/playback_settings.dart';
 import 'screens/auth/welcome_screen.dart';
 import 'screens/profiles/pin_sheet.dart';
 import 'screens/profiles/whos_watching_screen.dart';
@@ -16,6 +17,7 @@ import 'ui/tv/tv_platform.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  playbackSettings.load();
 
   // Android TV / Google TV / Fire TV get the big-screen UI from the same APK.
   if (await TvPlatform.isBigScreen()) {

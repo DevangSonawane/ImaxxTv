@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../api/api_client.dart';
 import '../catalogue/catalogue_repository.dart';
+import '../settings/playback_settings.dart';
 import 'video_source.dart';
 
 /// Player state shared by the phone and big-screen players: starts at the resume
@@ -35,6 +36,10 @@ class PlaybackController extends ChangeNotifier {
   List<VideoAudioTrack> audioTracks = const [];
   SubtitleTrack? subtitle;
 
+  /// The App Settings choices are applied once; after that the viewer's picks in the player stay
+  /// (also across a link reload).
+  bool _applied = false;
+
   bool get hasTrackOptions => _source.subtitles.isNotEmpty || audioTracks.length > 1;
   bool get atEnd => value.isInitialized && value.duration > Duration.zero && value.position >= value.duration;
 
@@ -49,9 +54,14 @@ class PlaybackController extends ChangeNotifier {
       if (_disposed || v != _video) return;
       if (at != null && at > Duration.zero && at < v.value.duration) await v.seekTo(at);
       await v.play();
+      final first = !_applied;
+      _applied = true;
+      if (first) subtitle = playbackSettings.pickSubtitle(s.subtitles);
       if (subtitle != null) await selectSubtitle(subtitle);
       if (!_disposed && v.isAudioTrackSupportAvailable()) {
         audioTracks = await v.getAudioTracks();
+        final preferred = first ? playbackSettings.pickAudio(audioTracks) : null;
+        if (preferred != null && !_disposed) await selectAudio(preferred);
         _notify();
       }
     } catch (_) {
@@ -152,7 +162,10 @@ class PlaybackController extends ChangeNotifier {
 
   static String audioLabel(VideoAudioTrack t, int index) {
     final label = t.label;
-    return label != null && label.isNotEmpty ? label : (t.language ?? 'Audio ${index + 1}');
+    final name = label != null && label.isNotEmpty ? label : (t.language ?? 'Audio ${index + 1}');
+    if (PlaybackSettings.isDolby(t)) return '$name · Dolby';
+    final ch = t.channelCount ?? 2;
+    return ch > 2 ? '$name · ${ch == 6 ? '5.1' : ch == 8 ? '7.1' : '$ch ch'}' : name;
   }
 
   @override

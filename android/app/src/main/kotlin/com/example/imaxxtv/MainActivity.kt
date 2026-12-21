@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "isTelevision" -> result.success(isTelevision())
                     "tvPlatform" -> result.success(tvPlatform())
+                    "audioCapabilities" -> result.success(audioCapabilities())
                     else -> result.notImplemented()
                 }
             }
@@ -39,5 +40,39 @@ class MainActivity : FlutterActivity() {
         val pm = packageManager
         return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
             pm.hasSystemFeature("amazon.hardware.fire_tv")
+    }
+
+    /** Dolby audio this device can decode, or send to the TV / soundbar over HDMI (passthrough). */
+    private fun audioCapabilities(): Map<String, Boolean> {
+        val types = try {
+            android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos
+                .filter { !it.isEncoder }
+                .flatMap { it.supportedTypes.map { t -> t.lowercase() } }
+                .toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+        fun direct(encoding: Int): Boolean {
+            if (android.os.Build.VERSION.SDK_INT < 29) return false
+            return try {
+                val format = android.media.AudioFormat.Builder()
+                    .setEncoding(encoding)
+                    .setSampleRate(48000)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_5POINT1)
+                    .build()
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build()
+                android.media.AudioTrack.isDirectPlaybackSupported(format, attrs)
+            } catch (e: Exception) {
+                false
+            }
+        }
+        return mapOf(
+            "dolbyDigital" to ("audio/ac3" in types || direct(android.media.AudioFormat.ENCODING_AC3)),
+            "dolbyDigitalPlus" to ("audio/eac3" in types || direct(android.media.AudioFormat.ENCODING_E_AC3)),
+            "dolbyAtmos" to ("audio/eac3-joc" in types || direct(android.media.AudioFormat.ENCODING_E_AC3_JOC)),
+        )
     }
 }

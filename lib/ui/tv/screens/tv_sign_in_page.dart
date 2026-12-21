@@ -7,6 +7,7 @@ import '../../../theme/app_theme.dart';
 import '../tv_theme.dart';
 import '../widgets/tv_focusable.dart';
 import '../widgets/tv_qr_code.dart';
+import 'tv_settings_page.dart';
 
 /// The Account tab: who is signed in, or "sign in with your phone".
 class TvAccountPage extends StatefulWidget {
@@ -48,6 +49,12 @@ class _TvAccountPageState extends State<TvAccountPage> {
             Row(
               children: [
                 TvButton(label: 'Switch profile', icon: Icons.people_alt_rounded, onSelect: session.switchProfile),
+                const SizedBox(width: 20),
+                TvButton(
+                  label: 'Audio & subtitles',
+                  icon: Icons.surround_sound_rounded,
+                  onSelect: () => Navigator.of(context).push(TvSettingsScreen.route()),
+                ),
                 const SizedBox(width: 20),
                 TvButton(label: 'Sign out', icon: Icons.logout_rounded, onSelect: session.logout),
               ],
@@ -161,7 +168,7 @@ class _TvDeviceCodeViewState extends State<TvDeviceCodeView> {
                 const SizedBox(height: 32),
                 Text('1.  Open the IMAXX app on your phone${url == null ? '' : ', or go to $url'}', style: TvText.h2),
                 const SizedBox(height: 16),
-                Text('2.  Go to Account → Sign in on TV', style: TvText.h2),
+                Text('2.  Go to My Space → Sign in on TV', style: TvText.h2),
                 const SizedBox(height: 16),
                 Text('3.  Enter this code', style: TvText.h2),
                 const SizedBox(height: 40),

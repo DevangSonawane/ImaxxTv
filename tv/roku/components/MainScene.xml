@@ -80,7 +80,7 @@
                 <Label text="1.  Open the IMAXX app on your phone" translation="[0, 110]" color="0xF5F5F4FF">
                     <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
                 </Label>
-                <Label text="2.  Go to Account → Sign in on TV" translation="[0, 160]" color="0xF5F5F4FF">
+                <Label text="2.  Go to My Space → Sign in on TV" translation="[0, 160]" color="0xF5F5F4FF">
                     <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
                 </Label>
                 <Label text="3.  Enter this code" translation="[0, 210]" color="0xF5F5F4FF">

@@ -242,7 +242,11 @@
         '<div class="step" style="margin:24px 0 12px;font-size:30px">Signed in as ' + esc(user.name || user.email || user.phone || 'you') + '</div>' +
         (Api.profile() ? '<div class="body">Watching as ' + esc(Api.profile().name) + '</div>' : '') +
         planCard(Api.plan) +
-        '<div class="buttons" style="margin-top:40px">' + button('profiles', '👤', 'Switch profile') + button('signout', '⎋', 'Sign out') + '</div></div></div>';
+        '<div class="buttons" style="margin-top:40px">' + button('profiles', '👤', 'Switch profile') + button('signout', '⎋', 'Sign out') + '</div>' +
+        '<div class="step" style="margin:48px 0 8px;font-size:30px">Audio &amp; subtitles</div>' +
+        '<div class="buttons">' + button('setaudio', '🔊', 'Audio language: ' + PlaySettings.audio()) +
+        button('setsubs', '💬', 'Subtitles: ' + PlaySettings.subtitles()) + '</div>' +
+        '<div class="caption" style="margin-top:12px">OK changes a setting. Dolby audio is played when a title has it and your TV supports it.</div></div></div>';
     }
     s = s || {};
     var code = s.error ? '<div class="caption" style="margin-top:40px;color:#ff5a5a">' + esc(s.error) + '</div>'
@@ -251,7 +255,7 @@
     return '<div class="signin"><div class="steps">' +
       '<div class="display" style="font-size:56px">Sign in with your phone</div>' +
       '<div class="step" style="margin-top:32px">1.&nbsp; Open the IMAXX app on your phone' + (s.url ? ', or go to ' + esc(s.url) : '') + '</div>' +
-      '<div class="step">2.&nbsp; Go to Account → Sign in on TV</div>' +
+      '<div class="step">2.&nbsp; Go to My Space → Sign in on TV</div>' +
       '<div class="step">3.&nbsp; Enter this code</div>' + code +
       '<div class="buttons" style="margin-top:40px">' + button('newcode', '↻', s.error ? 'Try again' : 'Get a new code') + '</div>' +
       '</div>' + qr(s.qr, 'Scan to sign in') + '</div>';

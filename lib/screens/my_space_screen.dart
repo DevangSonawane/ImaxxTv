@@ -11,6 +11,7 @@ import 'account/account_screen.dart';
 import 'me_list_screen.dart';
 import 'payments/subscription_screen.dart';
 import 'profiles/profile_avatar.dart';
+import 'settings/app_settings_screen.dart';
 
 class MySpaceScreen extends StatefulWidget {
   const MySpaceScreen({super.key, this.gradient = AppColors.goldGradient});
@@ -137,6 +138,13 @@ class _MySpaceScreenState extends State<MySpaceScreen> {
           gradient,
           () => Navigator.of(context).push(SmoothRoute(const SubscriptionScreen())),
         ),
+        _tile(
+          Icons.tv_rounded,
+          'Sign in on TV',
+          'Enter the code shown on your TV',
+          gradient,
+          () => Navigator.of(context).push(SmoothRoute(const TvSignInScreen())),
+        ),
         _tile(Icons.people_outline_rounded, 'Switch Profiles', 'Who\'s watching?', gradient, session.switchProfile),
         _tile(
           Icons.manage_accounts_outlined,
@@ -145,7 +153,13 @@ class _MySpaceScreenState extends State<MySpaceScreen> {
           gradient,
           () => Navigator.of(context).push(SmoothRoute(const AccountScreen())),
         ),
-        _tile(Icons.settings_outlined, 'App Settings', 'Playback, downloads, language', gradient),
+        _tile(
+          Icons.settings_outlined,
+          'App Settings',
+          'Audio language, Dolby audio, subtitles',
+          gradient,
+          () => Navigator.of(context).push(SmoothRoute(const AppSettingsScreen())),
+        ),
         _tile(Icons.help_outline_rounded, 'Help & Support', '', gradient),
         _tile(Icons.logout_rounded, 'Sign Out', session.user?.handle ?? '', gradient, session.logout),
       ],

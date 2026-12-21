@@ -47,7 +47,7 @@ struct SignInView: View {
                 Text("Sign in with your phone").font(.system(size: 56, weight: .heavy))
                 Text("1.  Open the IMAXX app on your phone\(code?.publicUrl.map { ", or go to \($0)" } ?? "")")
                     .font(.system(size: 30, weight: .bold))
-                Text("2.  Go to Account → Sign in on TV").font(.system(size: 30, weight: .bold))
+                Text("2.  Go to My Space → Sign in on TV").font(.system(size: 30, weight: .bold))
                 Text("3.  Enter this code").font(.system(size: 30, weight: .bold))
                 Group {
                     if let error {

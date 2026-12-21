@@ -351,6 +351,12 @@
     else if (action === 'checkpaid') checkPaid(wall, true);
     else if (action === 'closepaywall') closePaywall();
     else if (action === 'newcode') startSignIn();
+    else if (action === 'setaudio' || action === 'setsubs') {
+      if (action === 'setaudio') PlaySettings.nextAudio(); else PlaySettings.nextSubtitles();
+      render('account');
+      Focus.reset();
+      Focus.first('[data-action="' + action + '"]');
+    }
     else if (action === 'signout') Api.signOut(function () { showTab('home'); refreshHome(); });
     else if (action === 'type' || action === 'backspace' || action === 'clear') {
       if (action === 'type') query += el.getAttribute('data-key');

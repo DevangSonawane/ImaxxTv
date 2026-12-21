@@ -6,7 +6,7 @@
   'use strict';
 
   var el, video, chrome, fill, timeLeft, timeRight, state, caption, panel, message, hideTimer, beatTimer;
-  var source = null, cues = [], subtitle = null, options = [], cursor = 0;
+  var source = null, cues = [], subtitle = null, options = [], cursor = 0, applied = false;
   var savedAt = 0, reloadedAt = 0, startAt = 0, onClosed = null;
 
   function now() { return new Date().getTime(); }
@@ -41,6 +41,7 @@
     video.addEventListener('loadedmetadata', function () {
       if (startAt > 0 && startAt < (video.duration || Infinity)) video.currentTime = startAt;
       startAt = 0;
+      if (!applied) { applied = true; applyPrefs(); }
     });
     video.addEventListener('timeupdate', function () {
       update();
@@ -121,6 +122,39 @@
 
   /* ---- audio & subtitles ---- */
 
+  /* Account → audio language and subtitles, applied once when a video starts. Dolby is up to the
+     TV: Tizen / webOS / VIDAA pass it to the speakers by themselves when a stream has it. */
+  var LANGS = [['en', 'English'], ['hi', 'हिन्दी'], ['mr', 'मराठी'], ['ta', 'தமிழ்'], ['te', 'తెలుగు'],
+    ['bn', 'বাংলা'], ['kn', 'ಕನ್ನಡ'], ['ml', 'മലയാളം'], ['gu', 'ગુજરાતી']];
+  var prefs = (function () {
+    try { return JSON.parse(window.localStorage.getItem('imaxx.settings')) || {}; } catch (e) { return {}; }
+  })();
+  function sameLang(a, b) { return !!a && !!b && String(a).toLowerCase().split(/[-_]/)[0] === String(b).toLowerCase().split(/[-_]/)[0]; }
+  function cycle(key) {
+    var codes = [null], i;
+    for (i = 0; i < LANGS.length; i++) codes.push(LANGS[i][0]);
+    prefs[key] = codes[(codes.indexOf(prefs[key] || null) + 1) % codes.length];
+    try { window.localStorage.setItem('imaxx.settings', JSON.stringify(prefs)); } catch (e) { /* kept in memory */ }
+  }
+  function langName(code, none) {
+    for (var i = 0; i < LANGS.length; i++) if (LANGS[i][0] === code) return LANGS[i][1];
+    return none;
+  }
+  window.PlaySettings = {
+    audio: function () { return langName(prefs.audio, 'Original'); },
+    subtitles: function () { return langName(prefs.subtitles, 'Off'); },
+    nextAudio: function () { cycle('audio'); },
+    nextSubtitles: function () { cycle('subtitles'); }
+  };
+  function applyPrefs() {
+    var subs = (source && source.subtitles) || [], audio = video.audioTracks || [], i, k;
+    if (prefs.subtitles) for (i = 0; i < subs.length; i++) if (sameLang(subs[i].languageCode, prefs.subtitles)) { setSubtitle(subs[i].url); break; }
+    if (prefs.audio && audio.length > 1) for (i = 0; i < audio.length; i++) if (sameLang(audio[i].language, prefs.audio)) {
+      for (k = 0; k < audio.length; k++) audio[k].enabled = k === i;
+      break;
+    }
+  }
+
   function openTracks() {
     options = [];
     var audio = video.audioTracks || [], i;
@@ -165,6 +199,7 @@
       if (!el) build();
       onClosed = closed || null;
       reloadedAt = 0;
+      applied = false;
       setSubtitle(null);
       closeTracks();
       el.classList.add('open');

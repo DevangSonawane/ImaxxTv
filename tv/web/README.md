@@ -33,8 +33,8 @@ tv/web/scripts/package.sh vidaa   # VIDAA (hosted)
 
 ## Sign-in and playback
 Browsing works signed out. Play needs a sign-in: the Account tab shows a device code that the phone approves
-(Account → Sign in on TV), then "Who's watching" and, for locked profiles, a PIN pad. A desktop browser signs
-in as `vidaa`, because the API only accepts TV platform names. To use another API, set `window.IMAXX_API_BASE`
+(My Space → Sign in on TV), then "Who's watching" and, for locked profiles, a PIN pad. A desktop browser signs
+in as `vidaa`, because the API only accepts TV platform names. The Account tab also has audio language and subtitle settings (`PlaySettings` in `js/player.js`, kept in localStorage), applied when a video starts. To use another API, set `window.IMAXX_API_BASE`
 before `js/api.js` loads.
 
 ## Plans

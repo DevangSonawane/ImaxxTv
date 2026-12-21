@@ -121,7 +121,7 @@ class AccountScreen extends StatelessWidget {
                     ),
                     _Row(
                       icon: Icons.tv_rounded,
-                      title: 'Sign in on a TV',
+                      title: 'Sign in on TV',
                       subtitle: 'Enter the code shown on your TV',
                       onTap: () => Navigator.of(context).push(SmoothRoute(const TvSignInScreen())),
                     ),
