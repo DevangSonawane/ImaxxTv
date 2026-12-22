@@ -17,7 +17,7 @@ import 'tv_sign_in_page.dart';
 import 'tv_title_actions.dart';
 
 /// Play on the big screen: the main video from the resume point. Signed out → the
-/// sign-in screen; not covered by the account → "Scan to subscribe", then it plays.
+/// sign-in screen; not covered by the account → the paywall (pay on the phone), then it plays.
 Future<void> tvPlay(BuildContext context, Media m, {Episode? episode}) =>
     _open(context, m, () => catalogue.play(m, episode: episode));
 
@@ -40,7 +40,7 @@ Future<void> _open(BuildContext context, Media m, Future<PlaySource?> Function()
   }
 }
 
-/// Too many screens → stop one; no access → "Scan to subscribe"; else a message.
+/// Too many screens → stop one; no access → subscribe, rent or buy; else a message.
 /// True when it can be tried again.
 Future<bool> _solve(BuildContext context, Media m, ApiException e) async {
   final nav = Navigator.of(context);

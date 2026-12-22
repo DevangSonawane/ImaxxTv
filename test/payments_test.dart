@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -19,8 +18,6 @@ import 'package:imaxxtv/screens/payments/paywall_sheet.dart';
 import 'package:imaxxtv/screens/payments/plans_screen.dart';
 import 'package:imaxxtv/screens/payments/subscription_screen.dart';
 import 'package:imaxxtv/theme/app_theme.dart';
-import 'package:imaxxtv/ui/tv/screens/tv_paywall_screen.dart';
-import 'package:imaxxtv/ui/tv/tv_theme.dart';
 
 http.Response _ok(Object? data, [int status = 200]) => http.Response(
   jsonEncode({'success': true, 'data': data}),
@@ -508,52 +505,5 @@ void main() {
     expect(find.text('Bank declined'), findsOneWidget);
     expect(find.textContaining('₹50 refunded'), findsOneWidget);
     expect(find.text('Basic · Free trial'), findsOneWidget);
-  });
-
-  // ---------------------------------------------------------------- big screen
-
-  testWidgets('TV paywall: QR code, no payment, closes itself once something was bought', (tester) async {
-    var bought = false;
-    routes['GET /me/entitlements'] = () => _ok(_entitled(plan: bought ? _basic : null));
-    routes['POST /auth/device/code'] = () => _ok({
-      'deviceCode': 'd',
-      'userCode': 'K7QM-3XPA',
-      'verificationUrl': 'https://imaxx.example/activate',
-      'verificationUrlComplete': 'https://imaxx.example/activate?code=K7QM3XPA',
-      'expiresIn': 600,
-      'interval': 5,
-    });
-    tester.view.physicalSize = const Size(1920, 1080);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    bool? unlocked;
-    await tester.pumpWidget(
-      MaterialApp(
-        builder: (_, child) => TvCanvas(child: child!),
-        home: Builder(
-          builder: (c) => TextButton(
-            autofocus: true,
-            onPressed: () async => unlocked = await Navigator.of(c).push(TvPaywallScreen.route(title, paywall())),
-            child: const Text('go'),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('go'));
-    await frames(tester);
-    expect(find.text('Scan to subscribe'), findsNWidgets(2)); // heading + under the code
-    expect(find.text('Subscribe, rent for ₹49 (48 h) or buy for ₹149 to watch Steel City.'), findsOneWidget);
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.select); // "I've paid, check now"
-    await frames(tester);
-    expect(find.textContaining('Nothing new yet'), findsOneWidget);
-    expect(unlocked, isNull);
-
-    bought = true;
-    await tester.pump(const Duration(seconds: 10));
-    await frames(tester);
-    expect(unlocked, isTrue);
-    expect(gateway.opened, isEmpty);
-    expect(calls.where((c) => c.contains('/checkout')), isEmpty);
   });
 }

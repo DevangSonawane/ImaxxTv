@@ -167,6 +167,31 @@
     });
   }
 
+  /* ---- plans: pick one here, or choose on the phone; pay(order) opens the pay page ---- */
+
+  function plans(pay) {
+    var list = [], changing = !!(Api.plan && Api.plan.subscription);
+    var s = open({
+      title: changing ? 'Change plan' : 'Choose a plan', sub: 'You pay on your phone. One plan works on every device. Prices include GST.',
+      body: function () {
+        if (s && (s.loading || s.error)) return '';
+        var mine = changing && Api.plan.subscription.plan || {};
+        return row('Choose on my phone', { value: '!phone', note: 'Compare plans and enter a coupon there' }) + list.map(function (p, i) {
+          var about = [p.maxQuality ? 'Up to ' + p.maxQuality + ' video' : '', p.maxScreens ? p.maxScreens + (p.maxScreens === 1 ? ' screen' : ' screens') + ' at a time' : '',
+            p.hasAds ? 'With ads' : 'No ads'].concat(p.features || []).filter(Boolean).join(' · ');
+          return row(p.name, { value: i, note: about, dot: p.id === mine.id, end: (p.id === mine.id ? 'Your plan · ' : '') + Views.planPrice(p) });
+        }).join('');
+      },
+      pick: function (v) {
+        var order = Api.planOrder(v === '!phone' ? null : list[Number(v)]);
+        if (order.note) { Toast(order.note); return; }
+        close(s);
+        pay(order);
+      }
+    });
+    load(s, Api.plans, function (d) { list = d || []; });
+  }
+
   /* ---- browse grid and people ---- */
 
   var SORTS = [['newest', 'Newest'], ['release', 'Release date'], ['title', 'A to Z']];
@@ -317,6 +342,6 @@
     stash: function () { var s = stack; stack = []; draw(); return s; },
     restore: function (s) { stack = s || []; draw(); },
     clear: function () { stack = []; draw(); },
-    status: status, screens: screens, report: report, rate: rate, browse: browse, person: person, inbox: inbox, help: help
+    status: status, screens: screens, report: report, rate: rate, plans: plans, browse: browse, person: person, inbox: inbox, help: help
   };
 })();

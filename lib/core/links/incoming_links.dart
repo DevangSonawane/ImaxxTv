@@ -7,7 +7,8 @@ import '../auth/session.dart';
 import 'app_link.dart';
 
 /// Holds the link the app was opened with (web link, push message) until the app can show
-/// it: after sign-in and "Who's watching" for most, right after sign-in for TV codes.
+/// it: after sign-in and "Who's watching" for most, right after sign-in for TV codes, and
+/// without a sign-in for paying.
 class IncomingLinks extends ChangeNotifier {
   AppLink? _pending;
   StreamSubscription<Uri>? _sub;
@@ -34,7 +35,8 @@ class IncomingLinks extends ChangeNotifier {
     if (l == null) return null;
     final ready = switch (session.stage) {
       SessionStage.watching => true,
-      SessionStage.choosingProfile => l is ActivateLink || l is ReferralLink,
+      SessionStage.choosingProfile => l is ActivateLink || l is ReferralLink || l is PayLink,
+      SessionStage.signedOut => l is PayLink,
       _ => false,
     };
     if (!ready) return null;

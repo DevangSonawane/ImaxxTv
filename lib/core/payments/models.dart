@@ -1,4 +1,4 @@
-/// Data shapes returned by the IMAXX Payments API (PAYMENTS_API_v2.md).
+/// Data shapes returned by the IMAXX Payments API (PAYMENTS_API_v2.md, TV_QR_PAYMENTS_API.md).
 /// Amounts are rupees with GST included; only Razorpay's own options are in paise.
 library;
 
@@ -384,6 +384,164 @@ class CouponPreview {
       finalPrice: j['finalPrice'] as num?,
       trialDays: _int(j['trialDays']),
       message: j['message'] as String?,
+    );
+  }
+}
+
+// ---------------------------------------------------------------- paying for a TV by QR code
+
+enum PayKind {
+  subscription,
+  rent,
+  buy,
+
+  /// Upgrade or downgrade of the current plan.
+  change;
+
+  static PayKind parse(Object? v) => values.firstWhere((k) => k.name == v, orElse: () => subscription);
+}
+
+/// What a television asks to pay for: the body of `POST /checkout/qr`.
+class PayOrder {
+  /// Without [planId] the plan is chosen on the phone.
+  const PayOrder.plan({this.planId, this.couponCode}) : kind = PayKind.subscription, titleId = null;
+  const PayOrder.change({this.planId}) : kind = PayKind.change, titleId = null, couponCode = null;
+  const PayOrder.rent(String this.titleId) : kind = PayKind.rent, planId = null, couponCode = null;
+  const PayOrder.buy(String this.titleId) : kind = PayKind.buy, planId = null, couponCode = null;
+
+  final PayKind kind;
+  final String? titleId, planId, couponCode;
+
+  Map<String, dynamic> toJson() => {
+    'kind': kind.name,
+    'titleId': ?titleId,
+    'planId': ?planId,
+    'couponCode': ?couponCode,
+  };
+}
+
+/// The plan or title behind a code.
+class PayItem {
+  const PayItem({required this.kind, this.plan, this.title, this.price, this.rentHours, this.posterUrl});
+  final PayKind kind;
+
+  /// Null when the plan is chosen on the phone.
+  final Plan? plan;
+  final String? title, posterUrl;
+  final num? price;
+  final int? rentHours;
+
+  /// "Rent Demo Film for ₹49 · 48 hours", "Premium plan · ₹199 / month".
+  String get line {
+    final cost = price == null ? '' : ' for ${rupees(price!)}';
+    return switch (kind) {
+      PayKind.rent => 'Rent ${title ?? 'this title'}$cost${rentHours == null ? '' : ' · $rentHours hours'}',
+      PayKind.buy => 'Buy ${title ?? 'this title'}$cost',
+      PayKind.subscription => plan == null ? 'Choose a plan on your phone' : '${plan!.name} plan · ${plan!.priceLine}',
+      PayKind.change =>
+        plan == null ? 'Choose your new plan on your phone' : 'Change to ${plan!.name} · ${plan!.priceLine}',
+    };
+  }
+
+  factory PayItem.fromJson(Map<String, dynamic> j) {
+    final plan = _map(j['plan']), title = _map(j['title']);
+    return PayItem(
+      kind: PayKind.parse(j['kind']),
+      plan: plan == null ? null : Plan.fromJson(plan),
+      title: title?['title'] as String?,
+      posterUrl: title?['posterUrl'] as String?,
+      price: title?['price'] as num?,
+      rentHours: _int(title?['rentHours']),
+    );
+  }
+}
+
+/// `POST /checkout/qr`: the code a television shows.
+class PayCode {
+  const PayCode({
+    required this.code,
+    required this.item,
+    this.payUrl,
+    this.payUrlComplete,
+    this.expiresIn = 900,
+    this.interval = 3,
+  });
+  final String code;
+  final PayItem item;
+  final String? payUrl, payUrlComplete;
+
+  /// Seconds.
+  final int expiresIn, interval;
+
+  /// What the QR code holds, or null while the backend still points the page at localhost.
+  String? get qrUrl => _public(payUrlComplete);
+
+  /// "imaxxtv.in/pay", to show as text. Null like [qrUrl].
+  String? get page => _public(payUrl)?.replaceFirst(RegExp(r'^https?://(www\.)?'), '');
+
+  static String? _public(String? url) {
+    final host = Uri.tryParse(url ?? '')?.host ?? '';
+    return host.isEmpty || host == 'localhost' || host == '127.0.0.1' ? null : url;
+  }
+
+  factory PayCode.fromJson(Map<String, dynamic> j) => PayCode(
+    code: '${j['code']}',
+    item: PayItem.fromJson(_map(j['item']) ?? const {}),
+    payUrl: j['payUrl'] as String?,
+    payUrlComplete: j['payUrlComplete'] as String?,
+    expiresIn: _int(j['expiresIn']) ?? 900,
+    interval: _int(j['interval']) ?? 3,
+  );
+}
+
+enum PayCodeStatus {
+  pending,
+
+  /// The page is open on the phone.
+  opened,
+
+  /// Razorpay is open on the phone.
+  paying,
+  paid,
+  expired;
+
+  static PayCodeStatus parse(Object? v) => values.firstWhere((s) => s.name == v, orElse: () => pending);
+}
+
+/// `GET /pay/{code}`: what the phone is asked to pay for, and for which account.
+class PayRequest {
+  const PayRequest({
+    required this.code,
+    required this.item,
+    this.status = PayCodeStatus.opened,
+    this.account,
+    this.currentPlan,
+    this.couponCode,
+    this.choosePlan = false,
+  });
+  final String code;
+  final PayItem item;
+  final PayCodeStatus status;
+
+  /// "an***@gmail.com": the account signed in on the television.
+  final String? account;
+
+  /// For a plan change: the plan being replaced.
+  final Plan? currentPlan;
+  final String? couponCode;
+  final bool choosePlan;
+
+  factory PayRequest.fromJson(Map<String, dynamic> j) {
+    final a = _map(j['account']), current = _map(j['currentPlan']);
+    String? text(Object? v) => v is String && v.isNotEmpty ? v : null;
+    return PayRequest(
+      code: '${j['code']}',
+      item: PayItem.fromJson(j),
+      status: PayCodeStatus.parse(j['status']),
+      account: text(a?['email']) ?? text(a?['phone']) ?? text(a?['name']),
+      currentPlan: current == null ? null : Plan.fromJson(current),
+      couponCode: text(j['couponCode']),
+      choosePlan: j['choosePlan'] == true,
     );
   }
 }

@@ -144,7 +144,9 @@ body { font-family: Inter, "Samsung One", "LG Smart UI", Roboto, Arial, sans-ser
 .paywall .body { margin-top: 16px; font-size: 28px; }
 .paywall .step { margin-top: 24px; }
 .paywall .buttons { margin-top: 40px; }
-.paywall .note { height: 40px; font-size: 24px; }
+.paywall .item { color: var(--gold); }
+.paywall .error { color: #ff5a5a; }
+.paycode { margin-top: 24px; font-size: 96px; font-weight: 800; letter-spacing: 4px; color: var(--gold); }
 .plan { width: 900px; margin-top: 32px; padding: 28px 32px; background: var(--surface); border-radius: 16px; }
 .plan .step { font-size: 30px; font-weight: 700; }
 .plan .body { margin-top: 8px; }

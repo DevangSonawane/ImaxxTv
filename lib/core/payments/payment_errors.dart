@@ -35,6 +35,10 @@ String? paymentError(Object e) {
     'PLAN_CHANGE_NOT_AVAILABLE' => 'Your plan was given by support. Contact support to change it.',
     'CHANGE_ALREADY_SCHEDULED' => 'A plan change is already scheduled.',
     'SAME_PLAN' => 'You\'re already on this plan.',
+    'PAY_CODE_INVALID' => 'This code has expired. Start again on your TV.',
+    'PAY_CODE_USED' => 'Already paid. Continue on your TV.',
+    'PLAN_REQUIRED' => 'Choose a plan first.',
+    'PAY_ITEM_MISMATCH' => 'Your TV asked for something else. Check it and try again.',
     _ => null,
   };
 }

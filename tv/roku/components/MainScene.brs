@@ -9,7 +9,7 @@ sub init()
     m.tabNames = ["Home", "Search", "My Space", "Account"]
     m.pages = ["homePage", "searchPage", "mylistPage", "accountPage"]
     m.tab = 0
-    m.area = "page"      ' nav | page | details | player | profiles | pin | paywall | sheet
+    m.area = "page"      ' nav | page | details | player | profiles | pin | paywall | pay | sheet
     m.navIndex = 0
     m.detailsId = invalid
     m.returnFocus = invalid
@@ -28,7 +28,9 @@ sub init()
     m.playSeq = 0
     m.reloadedAt = 0
     m.plan = invalid        ' the last entitlements
-    m.wall = invalid        ' the open paywall: { what, from, options, message }
+    m.wall = invalid        ' the open paywall: { what, from, ways }
+    m.pay = invalid         ' the payment on screen: { order, sheet, status, code, until, every }
+    m.paySeq = 0            ' drops answers for an older payment
 
     m.backdrop = m.top.findNode("backdrop")
     m.rails = m.top.findNode("rails")
@@ -46,7 +48,8 @@ sub init()
     m.beatTimer = m.top.findNode("beatTimer")
     m.wButtons = m.top.findNode("wButtons")
     m.unlockTimer = m.top.findNode("unlockTimer")
-    m.linkTimer = m.top.findNode("linkTimer")
+    m.pButtons = m.top.findNode("pButtons")
+    m.payTimer = m.top.findNode("payTimer")
     m.toastTimer = m.top.findNode("toastTimer")
     m.player.SetCertificatesFile("common:/certs/ca-bundle.crt")
     m.player.InitClientCertificates()
@@ -74,7 +77,8 @@ sub init()
     m.beatTimer.observeField("fire", "onBeat")
     m.wButtons.observeField("buttonSelected", "onPaywallButton")
     m.unlockTimer.observeField("fire", "checkPaid")
-    m.linkTimer.observeField("fire", "askLink")
+    m.pButtons.observeField("buttonSelected", "onPayButton")
+    m.payTimer.observeField("fire", "onPayTick")
     m.toastTimer.observeField("fire", "hideToast")
 
     showTab(0)
@@ -153,7 +157,8 @@ sub handleApi(msg as Object)
     if res.kind = "poll" then onPolled(res)
     if res.kind = "me" then onMe(res)
     if res.kind = "plan" then onPlan(res)
-    if res.kind = "link" and res.request.sheet = invalid then onLink(res)
+    if res.kind = "payCode" then onPayCode(res)
+    if res.kind = "payStatus" then onPayStatus(res)
     if res.kind = "profiles" then onProfiles(res)
     if res.kind = "profile" then onProfileOpened(res)
     if res.kind = "unlock" then onUnlocked(res)
@@ -175,7 +180,7 @@ sub handleApi(msg as Object)
     if res.kind = "reported" then onReported(res)
     if res.kind = "menu" then onMenu(res)
     if res.kind = "unread" then onUnread(res)
-    if res.kind = "link" and res.request.sheet <> invalid then onNoticeTitle(res)
+    if res.kind = "link" then onNoticeTitle(res)
     if res.kind = "readAll" then onReadAll(res)
 end sub
 
@@ -233,6 +238,7 @@ sub onRefreshed(res as Object)
         forgetSession("You were signed out. Please sign in again.")
     else
         toast(res.error.message)
+        if m.pay <> invalid then payIn(m.pay.every)     ' its call was dropped with the others
     end if
 end sub
 
@@ -625,7 +631,7 @@ sub showAccount()
         if m.profile <> invalid then watching = "Watching as " + m.profile.name
         m.top.findNode("accountProfile").text = watching
         showPlan()
-        apiGet("plan", "/me/entitlements", { asked: false })
+        apiGet("plan", "/me/entitlements", {})
         loadUnread()
     else
         startSignIn()
@@ -643,7 +649,7 @@ sub stopSignIn()
     m.signSeq = m.signSeq + 1
     m.deviceCode = invalid
     m.pollTimer.control = "stop"
-    if m.wall = invalid then hideQr()
+    if m.pay = invalid then hideQr()
 end sub
 
 sub onDeviceCode(res as Object)
@@ -747,25 +753,48 @@ sub fillAccountButtons()
     auto = "Autoplay next episode: On"
     if not m.autoplay then auto = "Autoplay next episode: Off"
     buttons = ["Switch profile", inbox, "Help", auto, "Sign out"]
-    if not sameList(m.accountButtons.buttons, buttons) then m.accountButtons.buttons = buttons
+    acts = ["profiles", "inbox", "help", "autoplay", "signOut"]
+    ' Nothing to change while a change is waiting, or on a plan from support.
+    plan = ""
+    if m.plan <> invalid
+        if m.plan.subscription = invalid
+            plan = "Choose a plan"
+        else if selfServe(m.plan.subscription) and m.plan.upcoming = invalid
+            plan = "Change plan"
+        end if
+    end if
+    if plan <> ""
+        buttons.Unshift(plan)
+        acts.Unshift("plans")
+    end if
+    if sameList(m.accountButtons.buttons, buttons) then return
+    ' New buttons put the focus on the first one: keep it on the same action.
+    was = invalid
+    if m.accountActs <> invalid then was = m.accountActs[m.accountButtons.buttonFocused]
+    m.accountActs = acts
+    m.accountButtons.buttons = buttons
+    for i = 0 to acts.Count() - 1
+        if was <> invalid and acts[i] = was then m.accountButtons.focusButton = i
+    end for
 end sub
 
 sub onAccountButton()
-    at = m.accountButtons.buttonSelected
-    if at = 0
+    act = m.accountActs[m.accountButtons.buttonSelected]
+    if act = "plans"
+        openPlans()
+    else if act = "profiles"
         openProfiles()
-    else if at = 1
+    else if act = "inbox"
         if m.profile = invalid then openProfiles() else openInbox()
-    else if at = 2
+    else if act = "help"
         openHelp()
-    else if at = 3
+    else if act = "autoplay"
         m.autoplay = not m.autoplay
         value = "on"
         if not m.autoplay then value = "off"
         runTask({ kind: "registry", registry: "autoplay", value: value })
         fillAccountButtons()
-        m.accountButtons.focusButton = 3
-    else
+    else if act = "signOut"
         apiSend("logout", "POST", "/auth/logout", invalid, {})
         forgetSession("")
     end if
@@ -865,6 +894,7 @@ sub onUnlocked(res as Object)
 end sub
 
 sub closeOverlays()
+    stopPay()
     stopPaywall()
     m.top.findNode("profilesPage").visible = false
     m.top.findNode("pinPage").visible = false
@@ -1226,7 +1256,7 @@ sub needSignIn()
     toast("Sign in to watch")
 end sub
 
-' ---------- plans and paywall: the phone or the website pays, this channel only shows ----------
+' ---------- plans and paywall: the phone pays, this channel shows the code (TV_QR_PAYMENTS_API.md) ----------
 
 ' "₹99", "₹1,499", "₹15.10" (Indian digit grouping).
 function rupees(n as Dynamic) as String
@@ -1299,17 +1329,12 @@ sub onPlan(res as Object)
         if m.plan = invalid then m.plan = {}
         if m.tab = 3 then showPlan()
     end if
-    if m.wall = invalid then return
+    if m.wall = invalid or m.pay <> invalid then return
     if res.ok and before <> invalid and fingerprint(before) <> fingerprint(m.plan)
         what = m.wall.what
         closePaywall()
         requestPlay(what)
-        return
     end if
-    if res.request.asked <> true then return
-    note = "Nothing new yet. It can take a minute after paying."
-    if not res.ok then note = res.error.message
-    m.top.findNode("wNote").text = note
 end sub
 
 sub showPlan()
@@ -1320,7 +1345,7 @@ sub showPlan()
         u = m.plan.upcoming
         if s = invalid
             name = "No active plan"
-            note = "Subscribe in the IMAXX app on your phone: My Space → Subscription"
+            note = "Choose a plan here and pay on your phone."
         else
             if s.plan <> invalid then name = textOf(s.plan.name) + " plan"
             if s.endsAt <> invalid
@@ -1332,8 +1357,8 @@ sub showPlan()
                 if u.startsAt <> invalid then note = note + " starts on " + shortDate(u.startsAt) else note = note + " starts next"
                 note = note + Chr(10)
             end if
-            if s.source = "razorpay" or s.source = "trial"
-                note = note + "Change or cancel it in the IMAXX app on your phone: My Space → Subscription"
+            if selfServe(s)
+                note = note + "To cancel it, open the IMAXX app on your phone: My Space → Subscription"
             else
                 note = note + "This plan was given by support. Contact support to change it."
             end if
@@ -1341,7 +1366,40 @@ sub showPlan()
     end if
     m.top.findNode("planName").text = name
     m.top.findNode("planNote").text = note
+    fillAccountButtons()
 end sub
+
+' False for a plan given by support: it can't be changed here.
+function selfServe(subscription as Object) as Boolean
+    return subscription.source = "razorpay" or subscription.source = "trial"
+end function
+
+' "₹199 / month"
+function planPrice(p as Object) as String
+    unit = "month"
+    if p.period = "quarterly" then unit = "3 months"
+    if p.period = "yearly" then unit = "year"
+    price = 0
+    if p.price <> invalid then price = p.price
+    return rupees(price) + " / " + unit
+end function
+
+' Picking plan [p] (invalid: choose on the phone): { order } for openPay, or { note } on why not.
+function planOrder(p as Dynamic) as Object
+    order = { "kind": "subscription" }
+    if p <> invalid then order["planId"] = p.id
+    if m.plan = invalid or m.plan.subscription = invalid then return { order: order }
+    s = m.plan.subscription
+    if not selfServe(s) then return { note: "Your plan was given by support. Contact support to change it." }
+    waiting = (m.plan.upcoming <> invalid)
+    if p <> invalid and s.plan <> invalid and s.plan.id = p.id
+        if s.autoRenew = true or waiting then return { note: "You're already on this plan." }
+        return { order: order }
+    end if
+    if waiting then return { note: "A plan change is already scheduled." }
+    order["kind"] = "change"
+    return { order: order }
+end function
 
 ' "Subscribe, rent for ₹49 (48 h) or buy for ₹149"; "" when the API gave no options.
 function waysToWatch(o as Object) as String
@@ -1362,63 +1420,69 @@ function waysToWatch(o as Object) as String
     return out
 end function
 
-' 402 PAYMENT_REQUIRED for [what] (see requestPlay).
+' 402 PAYMENT_REQUIRED for [what] (see requestPlay): subscribe, rent or buy, each paid on the
+' phone. Also closes by itself when the title was bought elsewhere (checkPaid).
 sub openPaywall(what as Object, error as Object)
     clearSheets()
     options = {}
     if error.details <> invalid and error.details.options <> invalid then options = error.details.options
     t = title(what.id)
     ways = waysToWatch(options)
-    m.wall = { what: what, from: m.area, verb: "watch" }
-    step2 = "2.  Find " + t.title + " and press Play"
+    buttons = []
+    orders = []
     if options.subscription = true or ways = ""
-        m.wall.verb = "subscribe"
-        step2 = "2.  Go to My Space → Subscription and choose a plan"
+        buttons.Push("Subscribe")
+        orders.Push("subscribe")
     end if
+    if options.rent <> invalid and options.rent.price <> invalid
+        label = "Rent for " + rupees(options.rent.price)
+        if options.rent.windowHours <> invalid then label = label + " · " + options.rent.windowHours.ToStr() + " h"
+        buttons.Push(label)
+        orders.Push("rent")
+    end if
+    if options.buy <> invalid and options.buy.price <> invalid
+        buttons.Push("Buy for " + rupees(options.buy.price))
+        orders.Push("buy")
+    end if
+    buttons.Push("Not now")
+    orders.Push("close")
+    m.wall = { what: what, from: m.area, ways: orders }
     if ways = "" then ways = error.message else ways = ways + " to watch " + t.title + "."
-    m.top.findNode("wTitle").text = "Use your phone to " + m.wall.verb
+    m.top.findNode("wTitle").text = "Watch " + t.title
     m.top.findNode("wWhat").text = ways
-    m.top.findNode("wStep1").text = "1.  Open the IMAXX app on your phone"
-    m.top.findNode("wStep2").text = step2
-    m.top.findNode("wWho").text = "Use the account this TV is signed in with: " + m.session.name
-    m.top.findNode("wNote").text = ""
+    m.wButtons.buttons = buttons
+    hidePages()
+    showPaywall()
+end sub
+
+sub hidePages()
     m.top.findNode(m.pages[m.tab]).visible = false
     m.top.findNode("detailsPage").visible = false
     m.top.findNode("nav").visible = false
     m.backdrop.visible = false
+end sub
+
+sub showPaywall()
     m.top.findNode("paywallPage").visible = true
     m.area = "paywall"
     m.wButtons.setFocus(true)
     m.unlockTimer.control = "start"
     checkPaid()
-    askLink()
 end sub
 
 sub checkPaid()
-    if m.wall <> invalid then apiGet("plan", "/me/entitlements", { asked: false })
-end sub
-
-' A sign-in code for the QR code, replaced when it runs out. Not polled: this Roku is signed in.
-sub askLink()
-    if m.wall = invalid then return
-    device = { "deviceId": CreateObject("roDeviceInfo").GetChannelClientId(), "platform": "roku", "deviceName": "Roku", "appVersion": AppVersion() }
-    apiSend("link", "POST", "/auth/device/code", { "device": device }, { open: true })
-end sub
-
-sub onLink(res as Object)
-    if m.wall = invalid or not res.ok then return
-    if not drawQr(res.data.verificationUrlComplete, "Scan to " + m.wall.verb) then return
-    m.top.findNode("wTitle").text = "Scan to " + m.wall.verb
-    m.top.findNode("wStep1").text = "1.  Scan the code, or open the IMAXX app on your phone"
-    if res.data.expiresIn <> invalid then m.linkTimer.duration = res.data.expiresIn
-    m.linkTimer.control = "start"
+    if m.wall <> invalid then apiGet("plan", "/me/entitlements", {})
 end sub
 
 sub onPaywallButton()
-    if m.wButtons.buttonSelected = 0
-        apiGet("plan", "/me/entitlements", { asked: true })
-    else
+    if m.wall = invalid then return
+    way = m.wall.ways[m.wButtons.buttonSelected]
+    if way = "close"
         closePaywall()
+    else if way = "subscribe"
+        payPlan(invalid)
+    else if way <> invalid
+        openPay({ "kind": way, "titleId": m.wall.what.id })
     end if
 end sub
 
@@ -1426,8 +1490,6 @@ sub stopPaywall()
     if m.wall = invalid then return
     m.wall = invalid
     m.unlockTimer.control = "stop"
-    m.linkTimer.control = "stop"
-    hideQr()
     m.top.findNode("paywallPage").visible = false
 end sub
 
@@ -1440,13 +1502,236 @@ sub closePaywall()
         m.top.findNode("detailsPage").visible = true
         m.dButtons.setFocus(true)
     else
-        m.top.findNode("nav").visible = true
-        showTab(m.tab)
-        focusPage()
+        showPage()
     end if
 end sub
 
-' False while the backend still points its activate page at localhost.
+' ---------- paying: a code for the phone, polled until it is paid ----------
+
+' From the plans page or the paywall; [p] invalid: the plan is chosen on the phone.
+sub payPlan(p as Dynamic)
+    pick = planOrder(p)
+    if pick.order <> invalid then openPay(pick.order) else toast(pick.note)
+end sub
+
+' [order]: the body of POST /checkout/qr, { kind, titleId, planId }.
+sub openPay(order as Object)
+    sheet = invalid
+    if m.area = "sheet"
+        sheet = topSheet()      ' the plans; Cancel goes back to them
+        dropSheets()
+    end if
+    m.pay = { order: order, sheet: sheet, status: "pending", every: 3 }
+    hidePages()
+    m.unlockTimer.control = "stop"
+    m.top.findNode("paywallPage").visible = false
+    m.top.findNode("payPage").visible = true
+    m.top.findNode("pItem").text = ""
+    m.top.findNode("pWho").text = "Paying for " + m.session.name
+    m.area = "pay"
+    payButtons(["Cancel"])
+    drawPay("Loading…")
+    askPayCode()
+end sub
+
+sub payButtons(buttons as Object)
+    if not sameList(m.pButtons.buttons, buttons) then m.pButtons.buttons = buttons
+    if m.area = "pay" then m.pButtons.setFocus(true)
+end sub
+
+' The first code, or the one that replaces a code about to run out.
+sub askPayCode()
+    m.payTimer.control = "stop"
+    m.paySeq = m.paySeq + 1
+    apiSend("payCode", "POST", "/checkout/qr", m.pay.order, { seq: m.paySeq })
+end sub
+
+sub onPayCode(res as Object)
+    if m.pay = invalid or res.request.seq <> m.paySeq
+        if res.ok then cancelPayCode(res.data.code)     ' left meanwhile
+        return
+    end if
+    if not res.ok
+        ' A code still on screen works a little longer.
+        if m.pay.code <> invalid then payIn(m.pay.every) else failPay(res.error.message)
+        return
+    end if
+    if m.pay.code <> invalid then cancelPayCode(m.pay.code)
+    d = res.data
+    m.pay.code = d.code
+    m.pay.status = "pending"
+    m.pay.url = d.payUrl
+    m.pay.link = d.payUrlComplete
+    if d.interval <> invalid and d.interval > 0 then m.pay.every = d.interval
+    seconds = 900
+    if d.expiresIn <> invalid then seconds = d.expiresIn
+    m.pay.until = CreateObject("roDateTime").AsSeconds() + seconds
+    if d.item <> invalid then m.top.findNode("pItem").text = itemLine(d.item)
+    drawPay("")
+    drawQr(m.pay.link, "Scan to pay")
+    payIn(m.pay.every)
+end sub
+
+sub payIn(seconds as Integer)
+    m.payTimer.control = "stop"
+    m.payTimer.duration = seconds
+    m.payTimer.control = "start"
+end sub
+
+sub onPayTick()
+    if m.pay = invalid then return
+    if m.area <> "pay"
+        payIn(m.pay.every)      ' under the maintenance page
+    else if m.pay.status = "paid"
+        finishPay()
+    else if m.pay.code = invalid
+        askPayCode()
+    else
+        apiGet("payStatus", "/checkout/qr/" + enc(m.pay.code), { seq: m.paySeq })
+    end if
+end sub
+
+sub onPayStatus(res as Object)
+    if m.pay = invalid or res.request.seq <> m.paySeq then return
+    status = "expired"
+    if res.ok
+        status = res.data.status
+    else if res.error.code <> "PAY_CODE_INVALID"
+        if res.status = 0 or res.status = 429 or res.status >= 500 then payIn(m.pay.every) else failPay(res.error.message)
+        return
+    end if
+    if status = "expired"
+        m.pay.code = invalid
+        askPayCode()
+        return
+    end if
+    m.pay.status = status
+    drawPay("")
+    if status = "paid"
+        m.pay.code = invalid
+        hideQr()
+        payButtons(["Continue"])
+        apiGet("plan", "/me/entitlements", {})
+        payIn(2)        ' long enough to read it
+    else if status = "pending" and CreateObject("roDateTime").AsSeconds() > m.pay.until - 30
+        askPayCode()    ' nobody scanned it: a fresh one before it runs out
+    else
+        payIn(m.pay.every)
+    end if
+end sub
+
+' The texts of the page; [note] instead of the status while there is no code.
+sub drawPay(note as String)
+    lines = { pending: "Scan with your phone to pay", opened: "Continue on your phone…", paying: "Waiting for payment…", paid: "Payment received ✔" }
+    how = ""
+    code = ""
+    if note = ""
+        note = textOf(lines[m.pay.status])
+        code = textOf(m.pay.code)
+        how = "In the IMAXX app on your phone, go to My Space → Pay for a TV and enter this code"
+        if isPublic(m.pay.url)
+            page = CreateObject("roRegex", "^https?://(www\.)?", "i").Replace(m.pay.url, "")
+            how = "Scan the QR code, or open " + page + " and enter this code"
+        end if
+    end if
+    m.top.findNode("pHow").text = how
+    m.top.findNode("pCode").text = code
+    m.top.findNode("pStatus").text = note
+end sub
+
+sub failPay(message as String)
+    m.payTimer.control = "stop"
+    if m.pay.code <> invalid then cancelPayCode(m.pay.code)
+    m.pay.code = invalid
+    hideQr()
+    drawPay(message)
+    payButtons(["Try again", "Cancel"])
+end sub
+
+sub cancelPayCode(code as String)
+    if m.session <> invalid then apiSend("payCancel", "DELETE", "/checkout/qr/" + enc(code), invalid, {})
+end sub
+
+' "Rent Demo Film for ₹49 · 48 hours", "Premium plan · ₹199 / month"
+function itemLine(item as Object) as String
+    if item.kind = "rent" or item.kind = "buy"
+        t = item.title
+        line = "Buy "
+        if item.kind = "rent" then line = "Rent "
+        if t = invalid then return line + "this title"
+        line = line + textOf(t.title)
+        if t.price <> invalid then line = line + " for " + rupees(t.price)
+        if item.kind = "rent" and t.rentHours <> invalid then line = line + " · " + t.rentHours.ToStr() + " hours"
+        return line
+    end if
+    p = item.plan
+    if item.kind = "change"
+        if p = invalid then return "Choose your new plan on your phone"
+        return "Change to " + textOf(p.name) + " · " + planPrice(p)
+    end if
+    if p = invalid then return "Choose a plan on your phone"
+    return textOf(p.name) + " plan · " + planPrice(p)
+end function
+
+sub onPayButton()
+    if m.pay = invalid then return
+    label = m.pButtons.buttons[m.pButtons.buttonSelected]
+    if label = "Try again"
+        payButtons(["Cancel"])
+        drawPay("Loading…")
+        askPayCode()
+    else
+        leavePay()
+    end if
+end sub
+
+' The button or Back.
+sub leavePay()
+    if m.pay.status = "paid" then finishPay() else closePay()
+end sub
+
+' Paid: the title plays, or the account shows the new plan.
+sub finishPay()
+    stopPay()
+    if m.wall <> invalid
+        what = m.wall.what
+        closePaywall()
+        requestPlay(what)
+    else
+        showPage()
+    end if
+end sub
+
+' Not paid: back to the paywall or the plans.
+sub closePay()
+    sheet = m.pay.sheet
+    stopPay()
+    if m.wall <> invalid
+        showPaywall()
+        return
+    end if
+    showPage()
+    if sheet <> invalid then openSheet(sheet)
+end sub
+
+sub showPage()
+    m.top.findNode("nav").visible = true
+    showTab(m.tab)
+    focusPage()
+end sub
+
+' Drops the payment page and its code, without touching the focus.
+sub stopPay()
+    if m.pay = invalid then return
+    if m.pay.code <> invalid then cancelPayCode(m.pay.code)
+    m.pay = invalid
+    m.paySeq = m.paySeq + 1
+    m.payTimer.control = "stop"
+    hideQr()
+    m.top.findNode("payPage").visible = false
+end sub
+
+' False while the backend still points its activate and pay pages at localhost.
 function isPublic(url as Dynamic) as Boolean
     return url <> invalid and Instr(1, url, "localhost") = 0 and Instr(1, url, "127.0.0.1") = 0
 end function
@@ -1760,6 +2045,11 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
 
     if m.area = "paywall"
         if key = "back" then closePaywall()
+        return true
+    end if
+
+    if m.area = "pay"
+        if key = "back" then leavePay()
         return true
     end if
 

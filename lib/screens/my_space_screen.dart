@@ -15,6 +15,7 @@ import 'help/help_screen.dart';
 import 'me_list_screen.dart';
 import 'notifications_screen.dart';
 import 'payments/subscription_screen.dart';
+import 'payments/tv_payment_screen.dart';
 import 'profiles/profile_avatar.dart';
 import 'rewards_screen.dart';
 import 'settings/app_settings_screen.dart';
@@ -193,6 +194,14 @@ class _MySpaceScreenState extends State<MySpaceScreen> {
           gradient,
           () => Navigator.of(context).push(SmoothRoute(const TvSignInScreen())),
         ),
+        if (billing.canPay)
+          _tile(
+            Icons.qr_code_rounded,
+            'Pay for a TV',
+            'Enter the payment code shown on a TV',
+            gradient,
+            () => _open(const TvPaymentScreen()),
+          ),
         _tile(Icons.people_outline_rounded, 'Switch Profiles', 'Who\'s watching?', gradient, session.switchProfile),
         _tile(
           Icons.manage_accounts_outlined,

@@ -79,7 +79,7 @@ final class TVSession: ObservableObject {
         /// For the QR code: the activate page with the code filled in.
         var qrUrl: String? { Self.ifPublic(verificationUrlComplete) }
 
-        private static func ifPublic(_ url: String?) -> String? {
+        static func ifPublic(_ url: String?) -> String? {
             guard let host = url.flatMap(URL.init(string:))?.host, host != "localhost", host != "127.0.0.1" else { return nil }
             return url
         }

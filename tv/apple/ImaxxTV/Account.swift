@@ -24,7 +24,7 @@ struct AccountView: View {
                 if let p = session.profile {
                     Text("Watching as \(p.name)").font(.system(size: 24)).foregroundStyle(Theme.muted)
                 }
-                if let plan = session.plan { PlanCard(plan: plan) }
+                if let plan = session.plan { PlanCard(plan: plan) { path.append(.plans) } }
                 HStack(spacing: 24) {
                     GoldButton(label: "Switch profile", systemImage: "person.2.fill") { session.switchProfile() }
                     if session.profile != nil {

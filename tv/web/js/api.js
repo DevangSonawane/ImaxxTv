@@ -171,12 +171,6 @@
   /* Null while the backend still points its activate page at localhost. */
   function publicUrl(url) { return !url || /\/\/(localhost|127\.0\.0\.1)/.test(url) ? null : url; }
 
-  /* A code for the QR on the paywall: cb(url, seconds it lasts). Not polled: this TV is signed in. */
-  function phoneLink(cb) {
-    send('POST', '/auth/device/code', { device: device() }, function (err, c) {
-      if (!err) cb(publicUrl(c.verificationUrlComplete), c.expiresIn || 600);
-    });
-  }
   function stopSignIn() { signRun++; clearTimeout(signTimer); }
 
   function approved(d, on) {
@@ -225,7 +219,7 @@
     });
   }
 
-  /* ---- plans (PAYMENTS_API_v2.md): a TV shows them, the phone or the website pays ---- */
+  /* ---- plans (PAYMENTS_API_v2.md) and paying on the phone (TV_QR_PAYMENTS_API.md) ---- */
 
   /* GET /me/entitlements → cb(err, { subscription, upcoming, rentals, purchases }). */
   function entitlements(cb) {
@@ -241,6 +235,81 @@
     return JSON.stringify([id(s.plan), s.endsAt, id(u.plan), (e.rentals || []).concat(e.purchases || []).map(function (r) {
       return [id(r.title), r.expiresAt];
     })]);
+  }
+
+  var payTimer = null, payRun = 0, payCode = null;
+  var RENEW_MS = 30000; // an unscanned code this close to its end is replaced
+
+  /* Shows a code for [order] = { kind, titleId?, planId?, couponCode? } and polls it until the
+     phone has paid. on({ code, url, page, item, status }) with each change, on({ error }), and
+     last on({ status: 'paid' }), once the entitlements are fresh. A code that runs out is replaced. */
+  function startPay(order, on) {
+    stopPay();
+    var run = payRun, cur = null, status = 'pending', until = 0;
+    function changed(done) {
+      on({ code: cur.code, url: publicUrl(cur.payUrlComplete), page: pageName(cur.payUrl), item: cur.item || {}, status: status, done: !!done });
+    }
+    function next() { payTimer = setTimeout(poll, (cur.interval || 3) * 1000); }
+    function create() {
+      request('POST', '/checkout/qr', order, function (err, c) {
+        if (run !== payRun) { if (!err) cancelPay(c.code); return; } // left meanwhile
+        if (err) {
+          if (cur) next(); else on({ error: err.message }); // the code on screen still works
+          return;
+        }
+        if (cur) cancelPay(cur.code);
+        cur = c;
+        payCode = c.code;
+        status = 'pending';
+        until = new Date().getTime() + (c.expiresIn || 900) * 1000;
+        changed();
+        next();
+      });
+    }
+    function poll() {
+      get('/checkout/qr/' + encodeURIComponent(cur.code), function (err, d) {
+        if (run !== payRun) return;
+        if (err && (err.status === 0 || err.status === 429 || err.status >= 500)) return next();
+        if (err && err.code !== 'PAY_CODE_INVALID') return on({ error: err.message });
+        var now = err ? 'expired' : d.status;
+        if (now === 'expired') { cur = payCode = null; return create(); }
+        if (now !== status) { status = now; changed(); }
+        if (now === 'paid') {
+          payCode = null;
+          entitlements(function () { if (run === payRun) changed(true); });
+          return;
+        }
+        // Checked a moment ago, so nobody is on the page of the code that goes.
+        if (now === 'pending' && new Date().getTime() > until - RENEW_MS) return create();
+        next();
+      });
+    }
+    create();
+  }
+  /* Stops polling, and cancels a code that wasn't paid. */
+  function stopPay() {
+    payRun++;
+    clearTimeout(payTimer);
+    if (payCode && S.accessToken) cancelPay(payCode);
+    payCode = null;
+  }
+  function cancelPay(code) { request('DELETE', '/checkout/qr/' + encodeURIComponent(code), null, nothing); }
+  /* "imaxxtv.in/pay", or null while the backend has no public page. */
+  function pageName(url) { url = publicUrl(url); return url && url.replace(/^https?:\/\/(www\.)?/, ''); }
+
+  /* What OK on a plan does for this account: the order to pay for, or { note } when there is
+     nothing to buy. Without [plan], the plan is chosen on the phone. */
+  function planOrder(plan) {
+    var e = Api.plan || {}, s = e.subscription, order = { kind: 'subscription' };
+    if (s) {
+      var mine = s.source === 'razorpay' || s.source === 'trial', same = plan && s.plan && s.plan.id === plan.id;
+      if (!mine) return { note: 'Your plan was given by support. Contact support to change it.' };
+      if (same && (s.autoRenew || e.upcoming)) return { note: 'You\'re already on this plan.' };
+      if (!same && e.upcoming) return { note: 'A plan change is already scheduled.' };
+      if (!same) order.kind = 'change';
+    }
+    if (plan) order.planId = plan.id;
+    return order;
   }
 
   /* ---- playback ---- */
@@ -573,7 +642,10 @@
     leaveProfile: function () { S.profile = null; store(); },
     startSignIn: startSignIn,
     stopSignIn: stopSignIn,
-    phoneLink: phoneLink,
+    plans: function (cb) { get('/plans', cb); },
+    planOrder: planOrder,
+    startPay: startPay,
+    stopPay: stopPay,
     entitlements: entitlements,
     fingerprint: fingerprint,
     signOut: signOut,

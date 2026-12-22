@@ -1,4 +1,4 @@
-/* QR codes for "Scan to sign in / subscribe" (no library: plain ES5, no build step).
+/* QR codes for "Scan to sign in / pay" (no library: plain ES5, no build step).
    Byte mode, error correction L, versions 1-6: up to 134 bytes, enough for an activate URL.
    Qr.matrix(text) → rows of 0/1, or null when the text is too long. Qr.svg(text) → markup. */
 (function () {

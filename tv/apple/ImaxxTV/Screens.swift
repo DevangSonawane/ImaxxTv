@@ -12,7 +12,7 @@ func openPlayer(
     } catch let e as APIError where e.code == "SIGN_IN_REQUIRED" {
         if TVSession.shared.isSignedIn { TVSession.shared.switchProfile() } else { TVSession.shared.tab = .account }
     } catch let e as APIError where e.status == 402 {
-        TVSession.shared.paywall = Paywall(title: title.title, error: e) {
+        TVSession.shared.paywall = Paywall(titleId: title.id, title: title.title, error: e) {
             Task { await openPlayer(get, title: title, playing: playing, notice: notice) }
         }
     } catch let e as APIError where e.code == "SCREEN_LIMIT_REACHED" {
@@ -496,7 +496,7 @@ struct PlayerView: UIViewControllerRepresentable {
                         })
                     })
                 } else if e.status == 402 {
-                    ask(e.message, "Subscribe in the IMAXX app on your phone: My Space → Subscription", [("Try again", again)])
+                    ask(e.message, "Leave the player and press Play on the title to subscribe, rent or buy.", [("Try again", again)])
                 } else { ask(e.message, nil, [("Try again", again)]) }
             } catch {}
         }

@@ -3,11 +3,12 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../tv_theme.dart';
 
-/// The activate page as a QR code, or the IMAXX logo while there is no public page.
+/// The activate or pay page as a QR code, or the IMAXX logo while there is no public page.
 class TvQrCode extends StatelessWidget {
-  const TvQrCode({super.key, required this.url, required this.caption});
+  const TvQrCode({super.key, required this.url, required this.caption, this.size = 360});
   final String? url;
   final String caption;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -20,7 +21,7 @@ class TvQrCode extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
           child: QrImageView(
             data: link,
-            size: 360,
+            size: size,
             padding: const EdgeInsets.all(28),
             backgroundColor: Colors.white,
             semanticsLabel: caption,

@@ -6,6 +6,7 @@ import '../core/api/api_client.dart';
 import '../core/auth/session.dart';
 import '../core/catalogue/catalogue_repository.dart';
 import '../core/links/app_link.dart';
+import '../core/payments/billing.dart';
 import '../data/mock_data.dart';
 import '../widgets/common.dart';
 import 'account/account_screen.dart';
@@ -15,6 +16,7 @@ import 'help/tickets_screen.dart';
 import 'payments/billing_screen.dart';
 import 'payments/plans_screen.dart';
 import 'payments/subscription_screen.dart';
+import 'payments/tv_payment_screen.dart';
 import 'rewards_screen.dart';
 
 /// Opens a web page in the in-app browser.
@@ -71,5 +73,14 @@ Future<void> openAppLink(BuildContext context, AppLink link) async {
       if (session.user != null) push(RewardsScreen(friendCode: code));
     case ActivateLink(:final code):
       push(TvSignInScreen(code: code));
+    case PayLink(:final code):
+      if (billing.canPay) {
+        push(TvPaymentScreen(code: code));
+      } else if (websiteHost.isNotEmpty) {
+        // Store builds don't take payments: the website does.
+        await openWeb(context, Uri.https(websiteHost, '/pay', {'code': ?code}));
+      } else {
+        showToast(context, 'Open the web page shown on your TV to pay.');
+      }
   }
 }

@@ -45,7 +45,8 @@ class PaymentCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       border: Border.all(color: highlighted ? AppColors.gold : AppColors.stroke),
     ),
-    child: child,
+    // Switches and list tiles draw their ink on a Material.
+    child: Material(type: MaterialType.transparency, child: child),
   );
 }
 

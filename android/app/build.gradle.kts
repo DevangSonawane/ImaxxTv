@@ -8,16 +8,17 @@ plugins {
 
 // The website that opens the app, from the same `--dart-define=WEBSITE_HOST=…` the Dart code
 // reads. Without it the link filter gets a host that can never exist.
-val websiteHost: String =
+val dartDefines: Map<String, String> =
     (project.findProperty("dart-defines") as String?)
         .orEmpty()
         .split(",")
         .filter { it.isNotEmpty() }
         .map { String(Base64.getDecoder().decode(it)) }
-        .firstOrNull { it.startsWith("WEBSITE_HOST=") }
-        ?.substringAfter("=")
-        ?.ifEmpty { null }
-        ?: "website.invalid"
+        .associate { it.substringBefore("=") to it.substringAfter("=") }
+val websiteHost: String = dartDefines["WEBSITE_HOST"].orEmpty().ifEmpty { "website.invalid" }
+
+// Store builds (RAZORPAY=false) can't take a payment: a TV's QR code then opens the website.
+val payPath: String = if (dartDefines["RAZORPAY"] == "false") "/pay-on-the-website" else "/pay"
 
 android {
     namespace = "com.example.imaxxtv"
@@ -43,6 +44,7 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         manifestPlaceholders["websiteHost"] = websiteHost
+        manifestPlaceholders["payPath"] = payPath
     }
 
     buildTypes {

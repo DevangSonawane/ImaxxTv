@@ -13,10 +13,11 @@
   var query = '';
   var detailsId = null;
   var searchTimer = null, searchSeq = 0;
-  var view = 'home';          // what is on screen: a tab, details, profiles, pin or paywall
+  var view = 'home';          // what is on screen: a tab, details, profiles, pin, paywall or pay
   var signIn = {};            // the current device code (Account tab)
   var people = [], pin = null; // "Who's watching" list; { profile, typed } on the PIN pad
   var wall = null;            // the open paywall: { title, options, from, retry, known, timer, … }
+  var bill = null;            // the open pay page: { order, wall, state }
 
   // Lay out at 1920×1080 and scale to whatever the TV reports (720p, 1080p, 4K).
   function fit() {
@@ -40,14 +41,16 @@
   function render(name, id, data) {
     if (view === 'account' && name !== 'account') Api.stopSignIn();
     if (name !== 'paywall') stopPaywall();
+    if (name !== 'pay') stopPay();
     view = name;
-    var full = view === 'details' || view === 'profiles' || view === 'pin' || view === 'paywall';
+    var full = view === 'details' || view === 'profiles' || view === 'pin' || view === 'paywall' || view === 'pay';
     detailsId = view === 'details' ? id : null;
     nav.style.display = full ? 'none' : '';
     page.style.top = full ? '0' : '130px';
     if (view === 'profiles') { page.innerHTML = Views.profiles(data && data.list, data && data.error); setBackdrop(null); }
     else if (view === 'pin') { page.innerHTML = Views.pin(pin.profile.name, pin.typed.length, pin.error); setBackdrop(null); }
     else if (view === 'paywall') { page.innerHTML = Views.paywall(wall); setBackdrop(null); }
+    else if (view === 'pay') { page.innerHTML = Views.pay(bill.state); setBackdrop(null); }
     else if (view === 'home') { page.innerHTML = Views.home(); setBackdrop(Views.title(C.hero[0])); }
     else if (view === 'details') { page.innerHTML = Views.details(id); setBackdrop(Views.title(id)); }
     else if (view === 'search') { page.innerHTML = Views.search(query); setBackdrop(null); }
@@ -91,58 +94,89 @@
     Api.inbox(1, function (err) { if (!err && view === 'account' && !Sheets.isOpen()) redraw('account'); });
   }
 
-  /* ---- paywall (402): the phone or the website pays, this notices and plays ---- */
+  /* ---- paywall (402) and the pay page: the phone pays, this notices and plays ---- */
 
   /* [err]: the 402; [retry]: plays the title again. */
   function openPaywall(t, err, retry) {
     Sheets.clear();
     var f = Focus.get();
-    var w = wall = {
+    showPaywall({
       id: t.id, title: t.title, message: err.message, options: (err.details && err.details.options) || {},
-      from: view, retry: retry, known: Api.plan && Api.fingerprint(Api.plan), url: null, note: '',
+      from: view, retry: retry, known: Api.plan && Api.fingerprint(Api.plan),
       episode: f && f.getAttribute('data-episode')
-    };
+    });
+  }
+
+  function showPaywall(w) {
+    wall = w;
     render('paywall');
     Focus.reset();
     Focus.first('#page .btn');
     w.timer = setInterval(function () { checkPaid(w); }, 10000);
     checkPaid(w);
-    link(w);
   }
 
-  // The QR code carries a sign-in code that runs out: replace it in time.
-  function link(w) {
-    Api.phoneLink(function (url, seconds) {
-      if (wall !== w || !url) return;
-      w.url = url;
-      redraw('paywall');
-      w.linkTimer = setTimeout(function () { link(w); }, seconds * 1000);
-    });
-  }
-
-  /* [asked]: the viewer pressed "I've paid, check now". */
-  function checkPaid(w, asked) {
+  /* Bought in the phone app or on another TV meanwhile? */
+  function checkPaid(w) {
     Api.entitlements(function (err, e) {
-      if (wall !== w) return;
-      var now = err ? w.known : Api.fingerprint(e);
-      if (!err && w.known != null && now !== w.known) { closePaywall(); w.retry(); return; }
+      if (wall !== w || err) return;
+      var now = Api.fingerprint(e);
+      if (w.known != null && now !== w.known) { closePaywall(); w.retry(); return; }
       w.known = now;
-      if (!asked) return;
-      w.note = err ? err.message : 'Nothing new yet. It can take a minute after paying.';
-      redraw('paywall');
     });
+  }
+
+  /* "Subscribe", "Rent" or "Buy" on the paywall. */
+  function payFromPaywall(kind) {
+    var order = kind === 'subscription' ? Api.planOrder(null) : { kind: kind, titleId: wall.id };
+    if (order.note) toast(order.note); else openPay(order);
+  }
+
+  /* Shows the code for [order] (Api.startPay). Paid: back to the title, which plays, or to the account. */
+  function openPay(order) {
+    var b = { order: order, wall: wall, state: null };
+    bill = b;
+    render('pay');
+    Focus.reset();
+    Focus.first('#page .btn');
+    Api.startPay(order, function (s) {
+      if (bill !== b) return;
+      var was = b.state;
+      b.state = s;
+      if (s.done) { b.timer = setTimeout(function () { paid(b); }, 2000); return; }
+      redraw('pay');
+      if (s.error || (was && was.error)) { Focus.reset(); Focus.first('#page .btn'); }
+    });
+  }
+  function paid(b) {
+    if (b.wall) { leavePaywall(b.wall); b.wall.retry(); }
+    else { showTab('account'); toast('Payment received'); }
+  }
+  /* Back or Cancel: the code is cancelled too (render → stopPay). */
+  function closePay() {
+    var w = bill.wall;
+    if (bill.timer) { clearTimeout(bill.timer); paid(bill); return; } // paid already
+    if (w) showPaywall(w); else showTab('account');
+  }
+  function stopPay() {
+    if (!bill) return;
+    clearTimeout(bill.timer);
+    bill = null;
+    Api.stopPay();
   }
 
   function stopPaywall() {
     if (!wall) return;
     clearInterval(wall.timer);
-    clearTimeout(wall.linkTimer);
     wall = null;
   }
 
   function closePaywall() {
     var w = wall;
     stopPaywall();
+    leavePaywall(w);
+  }
+  function leavePaywall(w) {
     if (w.from !== 'details') { showTab(tab); return; }
     render('details', w.id);
     Focus.reset();
@@ -351,6 +385,7 @@
   function back() {
     if (Player.isOpen()) { Player.close(); return; }
     if (view === 'paywall') { closePaywall(); return; }
+    if (view === 'pay') { closePay(); return; }
     if (view === 'pin') { openProfiles(); return; }
     if (view === 'profiles') { if (Api.profile() || !Api.user()) showTab('home'); else Platform.exitApp(); return; }
     if (history.length) {
@@ -390,7 +425,10 @@
     else if (action === 'profiles') openProfiles();
     else if (action === 'profile') people.forEach(function (p) { if (p.id === id) openProfile(p); });
     else if (action === 'digit') digit(el.getAttribute('data-key'));
-    else if (action === 'checkpaid') checkPaid(wall, true);
+    else if (action === 'pay') payFromPaywall(el.getAttribute('data-kind'));
+    else if (action === 'plans') Sheets.plans(openPay);
+    else if (action === 'retrypay') { wall = bill.wall; openPay(bill.order); }
+    else if (action === 'closepay') closePay();
     else if (action === 'closepaywall') closePaywall();
     else if (action === 'newcode') startSignIn();
     else if (action === 'setaudio' || action === 'setsubs' || action === 'setnext') {

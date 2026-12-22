@@ -107,10 +107,10 @@
                 <Label id="planName" translation="[0, 200]" color="0xF5F5F4FF">
                     <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
                 </Label>
-                <Label id="planNote" translation="[0, 250]" lineSpacing="8" color="0xA6A6ACFF">
+                <Label id="planNote" translation="[0, 250]" width="860" wrap="true" lineSpacing="8" color="0xA6A6ACFF">
                     <Font role="font" uri="font:SystemFontFile" size="24"/>
                 </Label>
-                <ButtonGroup id="accountButtons" translation="[0, 400]" minWidth="360"
+                <ButtonGroup id="accountButtons" translation="[920, 0]" minWidth="360"
                              textColor="0xF5F5F4FF" focusedTextColor="0x1A1405FF"
                              focusBitmapUri="pkg:/images/focus_ring.9.png"/>
             </Group>
@@ -166,36 +166,48 @@
                        color="0xF5F5F4FF" focusedColor="0xF2C14EFF"/>
         </Group>
 
-        <!-- 402: "Scan to subscribe". The phone or the website pays -->
+        <!-- 402: subscribe, rent or buy. The phone pays -->
         <Group id="paywallPage" visible="false" translation="[96, 170]">
-            <Label id="wTitle" translation="[0, 0]" color="0xF5F5F4FF">
+            <Label id="wTitle" translation="[0, 0]" width="1728" color="0xF5F5F4FF">
                 <Font role="font" uri="font:BoldSystemFontFile" size="56"/>
             </Label>
             <Label id="wWhat" translation="[0, 90]" width="1120" wrap="true" maxLines="2" color="0xA6A6ACFF">
                 <Font role="font" uri="font:SystemFontFile" size="28"/>
             </Label>
-            <Label id="wStep1" translation="[0, 200]" color="0xF5F5F4FF">
+            <Label text="You pay on your phone, and it starts here by itself." translation="[0, 200]" color="0xF5F5F4FF">
                 <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
             </Label>
-            <Label id="wStep2" translation="[0, 250]" width="1120" color="0xF5F5F4FF">
-                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
-            </Label>
-            <Label text="3.  It starts here by itself" translation="[0, 300]" color="0xF5F5F4FF">
-                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
-            </Label>
-            <Label id="wWho" translation="[0, 360]" color="0xA6A6ACFF">
-                <Font role="font" uri="font:SystemFontFile" size="24"/>
-            </Label>
-            <ButtonGroup id="wButtons" translation="[0, 430]" minWidth="420"
-                         buttons="[&quot;I've paid, check now&quot;, &quot;Not now&quot;]"
+            <ButtonGroup id="wButtons" translation="[0, 290]" minWidth="420"
                          textColor="0xF5F5F4FF" focusedTextColor="0x1A1405FF"
                          focusBitmapUri="pkg:/images/focus_ring.9.png"/>
-            <Label id="wNote" translation="[0, 640]" color="0xA6A6ACFF">
-                <Font role="font" uri="font:SystemFontFile" size="24"/>
-            </Label>
         </Group>
 
-        <!-- The activate page as a QR code (sign-in and paywall), once its URL is public -->
+        <!-- "Pay on your phone": the code, with its QR code on the right -->
+        <Group id="payPage" visible="false" translation="[96, 170]">
+            <Label text="Pay on your phone" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="56"/>
+            </Label>
+            <Label id="pItem" translation="[0, 85]" width="1120" wrap="true" maxLines="2" color="0xF2C14EFF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+            </Label>
+            <Label id="pHow" translation="[0, 185]" width="1120" wrap="true" maxLines="2" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+            </Label>
+            <Label id="pCode" translation="[0, 280]" color="0xF2C14EFF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="96"/>
+            </Label>
+            <Label id="pStatus" translation="[0, 420]" width="1120" wrap="true" maxLines="2" color="0xF5F5F4FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="30"/>
+            </Label>
+            <Label id="pWho" translation="[0, 510]" width="1120" color="0xA6A6ACFF">
+                <Font role="font" uri="font:SystemFontFile" size="24"/>
+            </Label>
+            <ButtonGroup id="pButtons" translation="[0, 580]" minWidth="420"
+                         textColor="0xF5F5F4FF" focusedTextColor="0x1A1405FF"
+                         focusBitmapUri="pkg:/images/focus_ring.9.png"/>
+        </Group>
+
+        <!-- The activate or pay page as a QR code, once its URL is public -->
         <Group id="qr" visible="false" translation="[1360, 300]">
             <Rectangle width="400" height="400" color="0xFFFFFFFF"/>
             <Group id="qrModules"/>
@@ -244,7 +256,7 @@
 
         <Timer id="pollTimer" duration="5"/>
         <Timer id="unlockTimer" duration="10" repeat="true"/>
-        <Timer id="linkTimer" duration="600"/>
+        <Timer id="payTimer" duration="3"/>
         <Timer id="beatTimer" duration="60" repeat="true"/>
         <Timer id="toastTimer" duration="3"/>
     </children>

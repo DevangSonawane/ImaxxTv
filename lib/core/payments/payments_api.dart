@@ -4,7 +4,7 @@ import '../api/api_client.dart';
 import 'models.dart';
 import 'payment_gateway.dart';
 
-/// Every Payments API call (PAYMENTS_API_v2.md). Screens use `Billing`, not this.
+/// Every Payments API call (PAYMENTS_API_v2.md, TV_QR_PAYMENTS_API.md). Screens use `Billing`, not this.
 class PaymentsApi {
   PaymentsApi(this._api);
   final ApiClient _api;
@@ -45,17 +45,51 @@ class PaymentsApi {
       Checkout.fromJson(_obj(await _api.post(path, auth: true, body: body)));
 
   /// Confirms a payment after Razorpay succeeded. Safe to call twice.
-  Future<void> verify(String paymentId, GatewayReceipt r) => _api.post(
-    '/checkout/verify',
-    auth: true,
-    body: {
-      'paymentId': paymentId,
-      'razorpayPaymentId': r.paymentId,
-      // One-time payments have an order, auto-renewing plans a subscription.
-      if (r.subscriptionId != null) 'razorpaySubscriptionId': r.subscriptionId else 'razorpayOrderId': ?r.orderId,
-      'razorpaySignature': r.signature,
-    },
+  Future<void> verify(String paymentId, GatewayReceipt r) =>
+      _api.post('/checkout/verify', auth: true, body: _receipt(paymentId, r));
+
+  static Map<String, dynamic> _receipt(String paymentId, GatewayReceipt r) => {
+    'paymentId': paymentId,
+    'razorpayPaymentId': r.paymentId,
+    // One-time payments have an order, auto-renewing plans a subscription.
+    if (r.subscriptionId != null) 'razorpaySubscriptionId': r.subscriptionId else 'razorpayOrderId': ?r.orderId,
+    'razorpaySignature': r.signature,
+  };
+
+  // ---------------------------------------------------------------- pay on the phone: the television
+
+  Future<PayCode> createPayCode(PayOrder order) async =>
+      PayCode.fromJson(_obj(await _api.post('/checkout/qr', auth: true, body: order.toJson())));
+
+  /// `404 PAY_CODE_INVALID` once the code is gone.
+  Future<PayCodeStatus> payCodeStatus(String code) async =>
+      PayCodeStatus.parse(_obj(await _api.get('/checkout/qr/${_seg(code)}'))['status']);
+
+  Future<void> cancelPayCode(String code) => _api.delete('/checkout/qr/${_seg(code)}');
+
+  // ---------------------------------------------------------------- pay on the phone: the phone (no sign-in)
+
+  /// Moves the television to "Continue on your phone".
+  Future<PayRequest> payRequest(String code) async =>
+      PayRequest.fromJson(_obj(await _api.get('/pay/${_seg(code)}', auth: false)));
+
+  Future<Checkout> startPayment(
+    String code, {
+    String? planId,
+    bool? autoRenew,
+    String? couponCode,
+    bool useCoins = false,
+  }) async => Checkout.fromJson(
+    _obj(
+      await _api.post(
+        '/pay/${_seg(code)}/checkout',
+        body: {'planId': ?planId, 'autoRenew': ?autoRenew, 'couponCode': ?couponCode, if (useCoins) 'useCoins': true},
+      ),
+    ),
   );
+
+  Future<void> verifyPayment(String code, String paymentId, GatewayReceipt r) =>
+      _api.post('/pay/${_seg(code)}/verify', body: _receipt(paymentId, r));
 
   // ---------------------------------------------------------------- plan change
 

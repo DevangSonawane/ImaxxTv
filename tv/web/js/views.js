@@ -208,7 +208,7 @@
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function date(iso) { var d = new Date(iso); return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }
 
-  /* The account's plan ([e] from Api.entitlements). Plans are changed on the phone. */
+  /* The account's plan ([e] from Api.entitlements). Buying and changing open the plans; the phone pays. */
   function planCard(e) {
     if (!e) return '';
     var s = e.subscription, u = e.upcoming;
@@ -217,36 +217,69 @@
       (s && s.endsAt ? '<div class="body">' + (s.autoRenew ? 'Renews on ' : 'Watch until ') + date(s.endsAt) + '</div>' : '') +
       (u && u.plan ? '<div class="body next">' + esc(u.plan.name) + (u.startsAt ? ' starts on ' + date(u.startsAt) : ' starts next') + '</div>' : '') +
       '<div class="body">' + (s && !mine ? 'This plan was given by support. Contact support to change it.'
-        : (s ? 'Change or cancel it' : 'Subscribe') + ' in the IMAXX app on your phone: My Space → Subscription') + '</div></div>';
+        : s ? 'To cancel it, open the IMAXX app on your phone: My Space → Subscription' : 'Choose a plan here and pay on your phone.') + '</div>' +
+      // Nothing to change while a change is waiting, or on a plan from support.
+      (!s || (mine && !u) ? '<div class="buttons" style="margin-top:20px">' + button('plans', '★', s ? 'Change plan' : 'Choose a plan') + '</div>' : '') + '</div>';
   }
 
-  /* The QR code of the activate page, or the logo until the backend has a public one. */
+  /* The QR code of the activate or pay page, or the logo until the backend has a public one. */
   function qr(url, caption) {
     var code = url && Qr.svg(url);
     return code ? '<div class="qr">' + code + '<div class="caption">' + esc(caption) + '</div></div>'
       : '<img class="logo" src="media/brand/logo.png" alt="">';
   }
 
-  /* 402 PAYMENT_REQUIRED. [w] = { title, message, options, url, note }. No payment on a TV:
-     "Subscribe, rent for ₹49 (48 h) or buy for ₹149 to watch …", and how to do it on the phone. */
+  /* 402 PAYMENT_REQUIRED. [w] = { title, message, options }. Each way to watch opens the pay page. */
   function paywall(w) {
-    var o = w.options || {}, ways = [];
+    var o = w.options || {}, ways = [], buttons = [];
+    var rent = o.rent && o.rent.price != null, buy = o.buy && o.buy.price != null;
     if (o.subscription) ways.push('subscribe');
-    if (o.rent && o.rent.price != null) ways.push('rent for ' + rupees(o.rent.price) + (o.rent.windowHours ? ' (' + o.rent.windowHours + ' h)' : ''));
-    if (o.buy && o.buy.price != null) ways.push('buy for ' + rupees(o.buy.price));
+    if (o.subscription || !(rent || buy)) buttons.push(button('pay', '★', 'Subscribe', ' data-kind="subscription"'));
+    if (rent) {
+      ways.push('rent for ' + rupees(o.rent.price) + (o.rent.windowHours ? ' (' + o.rent.windowHours + ' h)' : ''));
+      buttons.push(button('pay', '⏱', 'Rent for ' + rupees(o.rent.price) + (o.rent.windowHours ? ' · ' + o.rent.windowHours + ' h' : ''), ' data-kind="rent"'));
+    }
+    if (buy) {
+      ways.push('buy for ' + rupees(o.buy.price));
+      buttons.push(button('pay', '✓', 'Buy for ' + rupees(o.buy.price), ' data-kind="buy"'));
+    }
     var text = ways.length > 1 ? ways.slice(0, -1).join(', ') + ' or ' + ways[ways.length - 1] : ways.join('');
-    var verb = o.subscription || !ways.length ? 'subscribe' : 'watch';
-    var user = Api.user() || {}, who = user.email || user.phone || user.name;
-    var url = w.url && Qr.matrix(w.url) ? w.url : null;
     return '<div class="signin paywall"><div class="steps">' +
-      '<div class="display" style="font-size:56px">' + (url ? 'Scan to ' : 'Use your phone to ') + verb + '</div>' +
+      '<div class="display" style="font-size:56px">Watch ' + esc(w.title) + '</div>' +
       '<div class="body">' + esc(text ? text.charAt(0).toUpperCase() + text.slice(1) + ' to watch ' + w.title + '.' : w.message) + '</div>' +
-      '<div class="step">1.&nbsp; ' + (url ? 'Scan the code, or open' : 'Open') + ' the IMAXX app on your phone</div>' +
-      '<div class="step">2.&nbsp; ' + (o.subscription || !ways.length ? 'Go to My Space → Subscription and choose a plan' : 'Find ' + esc(w.title) + ' and press Play') + '</div>' +
-      '<div class="step">3.&nbsp; It starts here by itself</div>' +
-      '<div class="body">' + (who ? 'Use the same account: ' + esc(who) : 'Use the account this TV is signed in with.') + '</div>' +
-      '<div class="buttons">' + button('checkpaid', '↻', 'I\'ve paid, check now') + button('closepaywall', '✕', 'Not now') + '</div>' +
-      '<div class="body note">' + esc(w.note || '') + '</div></div>' + qr(url, 'Scan to ' + verb) + '</div>';
+      '<div class="body">You pay on your phone, and it starts here by itself.</div>' +
+      '<div class="buttons">' + buttons.join('') + button('closepaywall', '✕', 'Not now') + '</div></div></div>';
+  }
+
+  /* "Rent Demo Film for ₹49 · 48 hours", "Premium plan · ₹199 / month" */
+  var UNITS = { monthly: 'month', quarterly: '3 months', yearly: 'year' };
+  function planPrice(p) { return rupees(p.price || 0) + ' / ' + (UNITS[p.period] || 'month'); }
+  function itemLine(i) {
+    var t = i.title || {}, p = i.plan, cost = t.price == null ? '' : ' for ' + rupees(t.price);
+    if (i.kind === 'rent') return 'Rent ' + (t.title || 'this title') + cost + (t.rentHours ? ' · ' + t.rentHours + ' hours' : '');
+    if (i.kind === 'buy') return 'Buy ' + (t.title || 'this title') + cost;
+    if (i.kind === 'change') return p ? 'Change to ' + p.name + ' · ' + planPrice(p) : 'Choose your new plan on your phone';
+    return p ? p.name + ' plan · ' + planPrice(p) : 'Choose a plan on your phone';
+  }
+  var STATUS = { opened: 'Continue on your phone…', paying: 'Waiting for payment…', paid: 'Payment received ✔' };
+
+  /* "Pay on your phone": [s] is the last answer of Api.startPay, null while it asks for a code.
+     A TV never opens Razorpay. */
+  function pay(s) {
+    s = s || {};
+    var user = Api.user() || {}, who = user.email || user.phone || user.name, paid = s.status === 'paid';
+    return '<div class="signin paywall"><div class="steps">' +
+      '<div class="display" style="font-size:56px">Pay on your phone</div>' +
+      (s.item ? '<div class="step item">' + esc(itemLine(s.item)) + '</div>' : '') +
+      (s.error ? '<div class="body error">' + esc(s.error) + '</div>'
+        : !s.code ? '<div class="body">Getting a code…</div>'
+        : '<div class="step">' + (s.page ? 'Scan the QR code, or open ' + esc(s.page) + ' and enter this code'
+            : 'In the IMAXX app on your phone, go to My Space → Pay for a TV and enter this code') + '</div>' +
+          '<div class="paycode">' + esc(s.code) + '</div>' +
+          '<div class="step' + (paid ? ' item' : '') + '" id="paystatus">' + (STATUS[s.status] || 'Scan with your phone to pay') + '</div>') +
+      '<div class="body">' + (who ? 'Paying for ' + esc(who) : 'The payment is for the account this TV is signed in with.') + '</div>' +
+      (paid ? '' : '<div class="buttons">' + (s.error ? button('retrypay', '↻', 'Try again') : '') + button('closepay', '✕', 'Cancel') + '</div>') +
+      '</div>' + qr(paid ? null : s.url, 'Scan to pay') + '</div>';
   }
 
   /* Signed in: who, the plan, switch profile, sign out. Signed out: the device code ([s] from
@@ -319,6 +352,8 @@
     myList: myList,
     account: account,
     paywall: paywall,
+    pay: pay,
+    planPrice: planPrice,
     profiles: profiles,
     pin: pin
   };

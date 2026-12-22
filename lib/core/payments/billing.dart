@@ -109,6 +109,26 @@ class Billing extends ChangeNotifier {
     return upcoming != null ? PlanAction.scheduled : PlanAction.change;
   }
 
+  /// What a television asks the phone to pay for when [p] is picked; without [p] the plan is
+  /// chosen on the phone. A note instead when there is nothing to buy.
+  ({PayOrder? order, String? note}) orderFor([Plan? p]) {
+    final sub = subscription;
+    if (sub == null) return (order: PayOrder.plan(planId: p?.id), note: null);
+    const byContact = 'Your plan was given by support. Contact support to change it.';
+    const waiting = 'A plan change is already scheduled.';
+    if (p == null) {
+      if (!sub.isSelfServe) return (order: null, note: byContact);
+      return upcoming != null ? (order: null, note: waiting) : (order: const PayOrder.change(), note: null);
+    }
+    return switch (actionFor(p)) {
+      PlanAction.buy || PlanAction.extend => (order: PayOrder.plan(planId: p.id), note: null),
+      PlanAction.change => (order: PayOrder.change(planId: p.id), note: null),
+      PlanAction.current => (order: null, note: 'You\'re already on this plan.'),
+      PlanAction.scheduled => (order: null, note: waiting),
+      PlanAction.contactSupport => (order: null, note: byContact),
+    };
+  }
+
   // ---------------------------------------------------------------- paying
 
   /// Finishes a checkout or plan change: nothing to do when it was granted, else the

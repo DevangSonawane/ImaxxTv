@@ -1,5 +1,5 @@
-' QR codes for "Scan to sign in / subscribe". A port of tv/web/js/qr.js: byte mode, error
-' correction L, versions 1-6 (up to 134 ASCII characters, enough for an activate URL).
+' QR codes for "Scan to sign in / pay". A port of tv/web/js/qr.js: byte mode, error
+' correction L, versions 1-6 (up to 134 ASCII characters, enough for an activate or pay URL).
 ' QrMatrix(text) returns rows of 0/1, or invalid when the text is empty or too long.
 
 function QrXor(a as Integer, b as Integer) as Integer

@@ -10,6 +10,7 @@ enum Page: Hashable {
     case person(CatalogueAPI.PersonRef)
     case inbox
     case help
+    case plans
     case text(AppStatus.PageRef)
 }
 
@@ -24,6 +25,7 @@ struct PageView: View {
         case .person(let p): PersonView(person: p, open: open)
         case .inbox: InboxView(open: open)
         case .help: HelpView(open: open)
+        case .plans: PlansView()
         case .text(let p): TextPageView(page: p)
         }
     }

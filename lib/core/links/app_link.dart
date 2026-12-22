@@ -49,11 +49,12 @@ sealed class AppLink {
   }
 
   /// A link the app was opened with: `https://<website>/r/<code>`, `/activate?code=…`,
-  /// `/title/<slug>`, or the same paths as `imaxxtv://…`.
+  /// `/pay?code=…`, `/title/<slug>`, or the same paths as `imaxxtv://…`.
   static AppLink? fromUri(Uri u) {
     final s = [if (u.isScheme('imaxxtv') && u.host.isNotEmpty) u.host, ...u.pathSegments.where((x) => x.isNotEmpty)];
     if (s.isEmpty) return null;
     if (s.first == 'activate') return ActivateLink(u.queryParameters['code']);
+    if (s.first == 'pay') return PayLink(u.queryParameters['code']);
     if (s.length >= 2 && s.first == 'r' && RegExp(r'^[A-Za-z0-9_-]{1,12}$').hasMatch(s[1])) {
       return ReferralLink(s[1].toUpperCase());
     }
@@ -94,6 +95,12 @@ class TicketLink extends AppLink {
 class ReferralLink extends AppLink {
   const ReferralLink(this.code);
   final String code;
+}
+
+/// "Pay on your phone" from the QR code on a television.
+class PayLink extends AppLink {
+  const PayLink(this.code);
+  final String? code;
 }
 
 /// "Sign in on TV" from the QR code on a television.

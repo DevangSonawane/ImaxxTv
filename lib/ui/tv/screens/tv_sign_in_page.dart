@@ -9,6 +9,7 @@ import '../tv_theme.dart';
 import '../widgets/tv_focusable.dart';
 import '../widgets/tv_qr_code.dart';
 import 'tv_help_screens.dart';
+import 'tv_pay_screen.dart';
 import 'tv_settings_page.dart';
 
 /// The Account tab: who is signed in, or "sign in with your phone".
@@ -82,8 +83,8 @@ class _TvAccountPageState extends State<TvAccountPage> {
   );
 }
 
-/// The account's plan. Buying, changing and cancelling happen on the phone or the website:
-/// televisions never take payments.
+/// The account's plan. Buying and changing open the plans, paid on the phone; auto-renewal is
+/// cancelled on the phone or the website.
 class _TvPlan extends StatelessWidget {
   const _TvPlan();
 
@@ -114,9 +115,20 @@ class _TvPlan extends StatelessWidget {
           Text(
             sub != null && !sub.isSelfServe
                 ? 'This plan was given by support. Contact support to change it.'
-                : '${sub == null ? 'Subscribe' : 'Change or cancel it'} in the IMAXX app on your phone: My Space → Subscription',
+                : sub == null
+                ? 'Choose a plan here and pay on your phone.'
+                : 'To cancel it, open the IMAXX app on your phone: My Space → Subscription',
             style: TvText.body,
           ),
+          // Nothing to change while a change is waiting, or on a plan from support.
+          if (sub == null || (sub.isSelfServe && next == null)) ...[
+            const SizedBox(height: 24),
+            TvButton(
+              label: sub == null ? 'Choose a plan' : 'Change plan',
+              icon: Icons.workspace_premium_outlined,
+              onSelect: () => Navigator.of(context).push(TvPlansScreen.route()),
+            ),
+          ],
         ],
       ),
     );

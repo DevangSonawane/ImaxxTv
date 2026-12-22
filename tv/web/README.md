@@ -7,7 +7,7 @@ browsers (Tizen 3 / webOS 3, ≈ Chromium 47). Same screens as the Flutter TV ap
 | File | What |
 |---|---|
 | `js/api.js` | Catalogue API client (XHR): home, title page, episodes, similar, trailer, search |
-| `js/qr.js` | QR encoder for the sign-in and paywall pages |
+| `js/qr.js` | QR encoder for the sign-in and payment pages |
 | `js/platform.js` | Detects Tizen / webOS / VIDAA, maps remote key codes, exit behaviour |
 | `js/focus.js` | Spatial navigation (arrow keys → nearest focusable), rail + page scrolling |
 | `js/views.js` | HTML for each page from the shared catalogue |
@@ -38,12 +38,13 @@ in as `vidaa`, because the API only accepts TV platform names. The Account tab a
 before `js/api.js` loads.
 
 ## Plans
-No payment on the TV. A `402` on Play opens "Scan to subscribe"; the app asks `/me/entitlements` every 10 s and plays
-once the phone or website has paid. The Account tab shows the plan.
+The phone pays, never the TV. A `402` on Play offers Subscribe / Rent / Buy, and the Account tab "Choose a plan" /
+"Change plan". Each opens "Pay on your phone": a code and QR code (`/checkout/qr`), polled until it is paid. Then the
+title plays, or the account shows the new plan.
 
 ## Not done yet
 - Run on real Samsung, LG and VIDAA TVs (tested in a desktop browser only).
-- QR codes stay hidden until the backend has a public activate URL (written steps show instead).
+- QR codes stay hidden until the backend has a public website URL (written steps show instead).
 - Search filters. No DRM at launch.
 
 ## Test

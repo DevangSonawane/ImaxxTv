@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/api/api_client.dart';
-import '../../../core/auth/session.dart';
 import '../../../core/payments/billing.dart';
 import '../../../core/payments/unlock_watcher.dart';
 import '../../../data/mock_data.dart';
 import '../../../theme/app_theme.dart';
 import '../tv_theme.dart';
 import '../widgets/tv_focusable.dart';
-import '../widgets/tv_qr_code.dart';
+import '../widgets/tv_page.dart';
+import 'tv_pay_screen.dart';
 
-/// `402 PAYMENT_REQUIRED` on a television: no payment here. The user buys on the phone or
-/// the website, this screen notices and pops with true, and the title plays.
+/// `402 PAYMENT_REQUIRED` on a television: subscribe, rent or buy, each paid on the phone
+/// ([TvPayScreen]). Pops with true once something was bought, and the title plays.
 class TvPaywallScreen extends StatefulWidget {
   const TvPaywallScreen({super.key, required this.media, required this.error});
   final Media media;
@@ -26,26 +26,36 @@ class TvPaywallScreen extends StatefulWidget {
 }
 
 class _TvPaywallScreenState extends State<TvPaywallScreen> {
-  late final UnlockWatcher _watcher = UnlockWatcher(billing, session);
+  late final UnlockWatcher _watcher = UnlockWatcher(billing);
   late final _options = PaywallOptions.fromDetails(widget.error.details);
-  String? _note;
+  bool _paying = false;
 
   @override
   void initState() {
     super.initState();
-    _watcher.addListener(_changed);
+    _watcher.addListener(_unlocked);
   }
 
-  void _changed() {
-    if (!mounted) return;
-    if (_watcher.unlocked) return Navigator.of(context).pop(true);
-    setState(() {});
+  /// Bought on another device. While the pay screen is open, it decides when to leave.
+  void _unlocked() {
+    if (mounted && !_paying) Navigator.of(context).pop(true);
   }
 
-  Future<void> _checkNow() async {
-    await _watcher.check();
-    if (mounted && !_watcher.unlocked) setState(() => _note = 'Nothing new yet. It can take a minute after paying.');
+  Future<void> _pay(PayOrder order) async {
+    _paying = true;
+    final paid = await Navigator.of(context).push(TvPayScreen.route(order)) ?? false;
+    _paying = false;
+    if (mounted && (paid || _watcher.unlocked)) Navigator.of(context).pop(true);
   }
+
+  /// A plan that doesn't cover this title is changed, not bought twice.
+  void _subscribe() {
+    final (:order, :note) = billing.orderFor();
+    order == null ? tvNotice(context, note!) : _pay(order);
+  }
+
+  void _rent() => _pay(PayOrder.rent(widget.media.titleId));
+  void _buy() => _pay(PayOrder.buy(widget.media.titleId));
 
   @override
   void dispose() {
@@ -55,76 +65,43 @@ class _TvPaywallScreenState extends State<TvPaywallScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final url = _watcher.code?.qrUrl;
     final what = _options.sentence;
-    final subscribe = _options.subscription || _options.isEmpty;
-    final verb = subscribe ? 'subscribe' : 'watch';
+    final ways = [
+      if (_options.subscription || _options.isEmpty) ('Subscribe', _subscribe),
+      if (_options.canRent) (_options.rentLabel, _rent),
+      if (_options.canBuy) (_options.buyLabel, _buy),
+    ];
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: Padding(
-        padding: const EdgeInsets.fromLTRB(TvSize.safeX, TvSize.safeY, TvSize.safeX, TvSize.safeY),
-        child: Row(
+        padding: const EdgeInsets.symmetric(horizontal: TvSize.safeX, vertical: TvSize.safeY),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    url == null ? 'Use your phone to $verb' : 'Scan to $verb',
-                    style: TvText.display.copyWith(fontSize: 56),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    what.isEmpty ? widget.error.message : '$what to watch ${widget.media.title}.',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TvText.body.copyWith(fontSize: 28),
-                  ),
-                  const SizedBox(height: 40),
-                  Text(
-                    url == null
-                        ? '1.  Open the IMAXX app on your phone'
-                        : '1.  Scan the code, or open the IMAXX app on your phone',
-                    style: TvText.h2,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    subscribe
-                        ? '2.  Go to My Space → Subscription and choose a plan'
-                        : '2.  Find ${widget.media.title} and press Play',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TvText.h2,
-                  ),
-                  const SizedBox(height: 16),
-                  Text('3.  It starts here by itself', style: TvText.h2),
-                  const SizedBox(height: 16),
-                  Text(_signedInAs, style: TvText.body),
-                  const SizedBox(height: 40),
-                  Row(
-                    children: [
-                      TvButton(label: 'I\'ve paid, check now', autofocus: true, onSelect: _checkNow),
-                      const SizedBox(width: 20),
-                      TvButton(label: 'Not now', onSelect: () => Navigator.of(context).pop(false)),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  Text(_note ?? '', style: TvText.body),
-                ],
-              ),
+            Text('Watch ${widget.media.title}', maxLines: 2, style: TvText.display.copyWith(fontSize: 56)),
+            const SizedBox(height: 16),
+            Text(
+              what.isEmpty ? widget.error.message : '$what to watch ${widget.media.title}.',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TvText.body.copyWith(fontSize: 28),
             ),
-            TvQrCode(url: url, caption: 'Scan to $verb'),
+            const SizedBox(height: 16),
+            Text('You pay on your phone, and it starts here by itself.', style: TvText.body.copyWith(fontSize: 28)),
+            const SizedBox(height: 48),
+            Row(
+              children: [
+                for (final (i, (label, pay)) in ways.indexed) ...[
+                  TvButton(label: label, autofocus: i == 0, onSelect: pay),
+                  const SizedBox(width: 20),
+                ],
+                TvButton(label: 'Not now', onSelect: () => Navigator.of(context).pop(false)),
+              ],
+            ),
           ],
         ),
       ),
     );
-  }
-
-  /// Plans belong to an account: the phone must use the same one.
-  String get _signedInAs {
-    final u = session.user;
-    final who = u?.email ?? u?.phone ?? u?.name;
-    return who == null ? 'Use the account this TV is signed in with.' : 'Use the same account: $who';
   }
 }

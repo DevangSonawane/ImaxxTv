@@ -121,6 +121,8 @@ sub popSheet()
         openProfiles()
     else if m.area = "paywall"
         m.wButtons.setFocus(true)
+    else if m.area = "pay"
+        m.pButtons.setFocus(true)
     else if m.area = "pin"
         m.pinPad.setFocus(true)
     else
@@ -185,6 +187,7 @@ sub onSheetSelect()
     if act = "notice" then openNotice(s, r)
     if act = "readAll" then apiSend("readAll", "POST", "/me/notifications/read-all", invalid, { sheet: s.id })
     if act = "page" then openText(r.id, r.label)
+    if act = "plan" then payPlan(r.plan)
 end sub
 
 sub onSheetGridSelect()
@@ -267,6 +270,7 @@ sub onSheetData(res as Object)
     if s.of = "similar" then fillPerson(s, { titles: res.data })
     if s.of = "person" then fillPerson(s, res.data)
     if s.of = "inbox" then fillInbox(s, res.data)
+    if s.of = "plans" then fillPlans(s, res.data)
     if s.of = "help" then fillHelp(s, res.data)
     if s.of = "text" then s.text = plainText(res.data.body)
     if s.of <> "browse" or s.page = 1 then redrawSheet(s)
@@ -669,6 +673,39 @@ sub onReadAll(res as Object)
         s.at = 0
         loadSheet(s)
     end if
+end sub
+
+' ---------- plans ----------
+
+' Every plan, or "choose on my phone"; OK opens the payment page (payPlan).
+sub openPlans()
+    name = "Choose a plan"
+    if m.plan <> invalid and m.plan.subscription <> invalid then name = "Change plan"
+    s = newSheet(name, "You pay on your phone. One plan works on every device. Prices include GST.")
+    s.of = "plans"
+    s.path = "/plans"
+    openSheet(s)
+    loadSheet(s)
+end sub
+
+sub fillPlans(s as Object, plans as Dynamic)
+    s.rows.Push({ label: "Choose on my phone", side: "Compare plans and enter a coupon there", act: "plan" })
+    if plans = invalid then return
+    mine = ""
+    if m.plan <> invalid and m.plan.subscription <> invalid and m.plan.subscription.plan <> invalid then mine = textOf(m.plan.subscription.plan.id)
+    for each p in plans
+        about = []
+        if p.id = mine then about.Push("Your plan")
+        if p.maxQuality <> invalid then about.Push("Up to " + p.maxQuality + " video")
+        if p.maxScreens <> invalid
+            screens = " screens at a time"
+            if p.maxScreens = 1 then screens = " screen at a time"
+            about.Push(p.maxScreens.ToStr() + screens)
+        end if
+        if p.hasAds = true then about.Push("With ads") else about.Push("No ads")
+        if p.features <> invalid then about.Append(p.features)
+        s.rows.Push({ label: textOf(p.name) + "   ·   " + planPrice(p), side: about.Join(Chr(10)), act: "plan", plan: p })
+    end for
 end sub
 
 ' ---------- help ----------
