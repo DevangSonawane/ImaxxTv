@@ -195,6 +195,7 @@ class HomeRow {
     required this.type,
     required this.typeCode,
     this.title,
+    this.subtitle,
     this.cardStyle = CardStyle.poster,
     this.personal = false,
     this.items = const [],
@@ -205,7 +206,7 @@ class HomeRow {
 
   /// The raw `type` string (e.g. `category`, `genre`), kept for rows the app draws generically.
   final String typeCode;
-  final String? title;
+  final String? title, subtitle;
   final CardStyle cardStyle;
   final bool personal;
   final List<TitleCard> items;
@@ -215,6 +216,7 @@ class HomeRow {
     type: HomeRowType.parse(j['type']),
     typeCode: '${j['type']}',
     title: j['title'] as String?,
+    subtitle: j['subtitle'] as String?,
     cardStyle: CardStyle.parse(j['cardStyle']),
     personal: j['personal'] == true,
     items: [for (final c in _maps(j['items'])) TitleCard.fromJson(c)],
@@ -347,6 +349,8 @@ class TitleDetail {
     this.inWatchlist,
     this.resume,
     this.hasViewer = false,
+    this.rating = const RatingSummary(),
+    this.myReview,
   });
 
   final TitleCard card;
@@ -371,6 +375,8 @@ class TitleDetail {
   final bool hasViewer;
   final bool? inWatchlist;
   final Resume? resume;
+  final RatingSummary rating;
+  final MyReview? myReview;
 
   Iterable<CastMember> crewWithRole(String role) => crew.where((c) => c.role == role);
 
@@ -402,6 +408,8 @@ class TitleDetail {
       metaDescription: seo?['metaDescription'] as String?,
       publishedAt: _date(j['publishedAt']),
       hasViewer: viewer != null,
+      rating: RatingSummary.fromJson(j['rating']),
+      myReview: MyReview.parse(viewer?['myReview']),
       inWatchlist: viewer?['inWatchlist'] as bool?,
       resume: viewer?['resume'] is Map ? Resume.fromJson(viewer!['resume'] as Map<String, dynamic>) : null,
     );
@@ -526,37 +534,314 @@ class SubtitleTrack {
   ];
 }
 
+/// The episode being played, or the one after it.
+class EpisodeRef {
+  const EpisodeRef({required this.id, this.seasonNumber, this.episodeNumber, this.title = ''});
+  final String id, title;
+  final int? seasonNumber, episodeNumber;
+
+  /// "S1 E3".
+  String get label => 'S$seasonNumber E$episodeNumber';
+
+  static EpisodeRef? parse(Object? v) => v is Map<String, dynamic> && v['id'] is String
+      ? EpisodeRef(
+          id: v['id'] as String,
+          seasonNumber: _int(v['seasonNumber']),
+          episodeNumber: _int(v['episodeNumber']),
+          title: (v['title'] as String?) ?? '',
+        )
+      : null;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'seasonNumber': seasonNumber,
+    'episodeNumber': episodeNumber,
+    'title': title,
+  };
+}
+
+/// Where the intro and the credits are, for "Skip intro" and "Next episode".
+class PlaybackMarkers {
+  const PlaybackMarkers({this.introStart, this.introEnd, this.creditsStart});
+  final int? introStart, introEnd, creditsStart;
+
+  bool inIntro(int seconds) => introEnd != null && seconds >= (introStart ?? 0) && seconds < introEnd! - 1;
+  bool inCredits(int seconds) => creditsStart != null && creditsStart! > 0 && seconds >= creditsStart!;
+
+  factory PlaybackMarkers.fromJson(Object? v) {
+    final j = v is Map ? v : const {};
+    return PlaybackMarkers(
+      introStart: _int(j['introStartSeconds']),
+      introEnd: _int(j['introEndSeconds']),
+      creditsStart: _int(j['creditsStartSeconds']),
+    );
+  }
+}
+
+/// `ads` of a play answer, or `GET /ads/config`: whether this viewer sees ads, and the
+/// admin's settings for the platform.
+class AdSettings {
+  const AdSettings({this.enabled = false, this.reason, this.config = const {}});
+  final bool enabled;
+
+  /// `plan_without_ads`, `disabled`, `unknown_platform`.
+  final String? reason;
+  final Map<String, dynamic> config;
+
+  factory AdSettings.fromJson(Object? v) {
+    final j = v is Map ? v : const {};
+    return AdSettings(
+      enabled: j['enabled'] == true,
+      reason: j['reason'] as String?,
+      config: j['config'] is Map<String, dynamic> ? j['config'] as Map<String, dynamic> : const {},
+    );
+  }
+}
+
 /// `GET /titles/{id}/play` / `GET /episodes/{id}/play`: the main video's signed HLS
 /// link (6 h) and the playback session the player keeps alive.
 class PlayInfo {
   const PlayInfo({
     required this.hlsUrl,
     this.sessionId,
+    this.heartbeatSeconds = 60,
     this.expiresAt,
     this.maxQuality,
     this.subtitles = const [],
     this.resumeSeconds,
+    this.episode,
+    this.nextEpisode,
+    this.markers = const PlaybackMarkers(),
+    this.ads = const AdSettings(),
+    this.accessVia,
+    this.rentalExpiresAt,
   });
 
   final String hlsUrl;
-  final String? sessionId, maxQuality;
+  final String? sessionId;
+
+  /// The best quality the plan allows. The HLS manifest already leaves out better ones.
+  final String? maxQuality;
+  final int heartbeatSeconds;
   final DateTime? expiresAt;
   final List<SubtitleTrack> subtitles;
 
   /// Where to start; null when the response has no resume point.
   final int? resumeSeconds;
+  final EpisodeRef? episode, nextEpisode;
+  final PlaybackMarkers markers;
+  final AdSettings ads;
+
+  /// `free`, `subscription`, `rental` or `purchase`.
+  final String? accessVia;
+  final DateTime? rentalExpiresAt;
 
   factory PlayInfo.fromJson(Map<String, dynamic> j) {
     final stream = j['stream'] is Map<String, dynamic> ? j['stream'] as Map<String, dynamic> : j;
     final session = j['session'] is Map<String, dynamic> ? j['session'] as Map<String, dynamic> : const {};
+    final access = j['access'] is Map ? j['access'] as Map : const {};
     final resume = j['resume'];
     return PlayInfo(
       hlsUrl: stream['hlsUrl'] as String,
       sessionId: (j['sessionId'] ?? session['id'] ?? session['sessionId'] ?? stream['sessionId']) as String?,
+      heartbeatSeconds: _int(j['heartbeatIntervalSeconds']) ?? 60,
       expiresAt: _date(stream['expiresAt'] ?? j['expiresAt']),
       maxQuality: stream['maxQuality']?.toString(),
       subtitles: SubtitleTrack.listFrom(j['subtitles'] ?? stream['subtitles']),
       resumeSeconds: _int(resume is Map ? resume['positionSeconds'] : j['resumePositionSeconds'] ?? resume),
+      episode: EpisodeRef.parse(j['episode']),
+      nextEpisode: EpisodeRef.parse(j['nextEpisode']),
+      markers: PlaybackMarkers.fromJson(j['markers']),
+      ads: AdSettings.fromJson(j['ads']),
+      accessVia: access['via'] as String?,
+      rentalExpiresAt: _date(access['rentalExpiresAt']),
+    );
+  }
+}
+
+/// One entry of `409 SCREEN_LIMIT_REACHED` `details.activeDevices`.
+class ActiveDevice {
+  const ActiveDevice({required this.deviceId, required this.name, this.watching});
+  final String deviceId, name;
+
+  /// What plays there, when the server says.
+  final String? watching;
+
+  static List<ActiveDevice> listFrom(Map<String, dynamic>? details) => [
+    for (final d in _maps(details?['activeDevices']))
+      if ((d['deviceId'] ?? d['id']) != null)
+        ActiveDevice(
+          deviceId: '${d['deviceId'] ?? d['id']}',
+          name: '${d['deviceName'] ?? d['name'] ?? platformName('${d['platform'] ?? ''}')}',
+          watching: switch (d['title'] ?? d['titleName']) {
+            final Map t => t['title'] as String?,
+            final String t => t,
+            _ => null,
+          },
+        ),
+  ];
+
+  static String platformName(String platform) => switch (platform) {
+    'android' => 'Android phone',
+    'ios' => 'iPhone or iPad',
+    'web' => 'Web browser',
+    'android_tv' => 'Android TV',
+    'fire_tv' => 'Fire TV',
+    'jio_stb' => 'Jio set-top box',
+    'tizen' => 'Samsung TV',
+    'webos' => 'LG TV',
+    'vidaa' => 'VIDAA TV',
+    'tvos' => 'Apple TV',
+    'roku' => 'Roku',
+    _ => 'Another device',
+  };
+}
+
+// ---------------------------------------------------------------- ratings & reviews
+
+/// Average, count and stars → count.
+class RatingSummary {
+  const RatingSummary({this.average, this.count = 0, this.distribution = const {}});
+  final double? average;
+  final int count;
+  final Map<int, int> distribution;
+
+  bool get isEmpty => count == 0 || average == null;
+
+  /// "4.3", or empty before the first rating.
+  String get label => isEmpty ? '' : average!.toStringAsFixed(1);
+
+  factory RatingSummary.fromJson(Object? v) {
+    final j = v is Map ? v : const {};
+    final dist = j['distribution'];
+    return RatingSummary(
+      average: (j['average'] as num?)?.toDouble(),
+      count: _int(j['count']) ?? 0,
+      distribution: {
+        if (dist is Map)
+          for (final e in dist.entries)
+            if (int.tryParse('${e.key}') != null) int.parse('${e.key}'): _int(e.value) ?? 0,
+      },
+    );
+  }
+}
+
+/// My rating on a title (`viewer.myReview`, `PUT /titles/{id}/review`).
+class MyReview {
+  const MyReview({required this.rating, this.body, this.status = 'published'});
+  final int rating;
+  final String? body;
+
+  /// `hidden`: taken down after reports, until staff check it.
+  final String status;
+
+  static MyReview? parse(Object? v) => v is Map && v['rating'] is num
+      ? MyReview(
+          rating: _int(v['rating'])!,
+          body: v['body'] as String?,
+          status: (v['status'] as String?) ?? 'published',
+        )
+      : null;
+}
+
+class Review {
+  const Review({
+    required this.id,
+    required this.rating,
+    this.body,
+    this.createdAt,
+    this.edited = false,
+    this.author = 'IMAXX viewer',
+    this.isMine = false,
+  });
+  final String id, author;
+  final int rating;
+  final String? body;
+  final DateTime? createdAt;
+  final bool edited, isMine;
+
+  factory Review.fromJson(Map<String, dynamic> j) {
+    final author = j['author'];
+    final name = author is Map ? author['name'] : author;
+    return Review(
+      id: '${j['id']}',
+      rating: _int(j['rating']) ?? 0,
+      body: j['body'] as String?,
+      createdAt: _date(j['createdAt']),
+      edited: j['edited'] == true,
+      author: name is String && name.isNotEmpty ? name : 'IMAXX viewer',
+      isMine: j['isMine'] == true,
+    );
+  }
+}
+
+class ReviewPage {
+  const ReviewPage({this.items = const [], this.page = 1, this.hasMore = false, this.summary = const RatingSummary()});
+  final List<Review> items;
+  final int page;
+  final bool hasMore;
+  final RatingSummary summary;
+
+  factory ReviewPage.fromJson(Map<String, dynamic> j) {
+    final page = _int(j['page']) ?? 1, limit = _int(j['limit']) ?? 20;
+    return ReviewPage(
+      items: [for (final r in _maps(j['items'])) Review.fromJson(r)],
+      page: page,
+      hasMore: page * limit < (_int(j['total']) ?? 0),
+      summary: RatingSummary.fromJson(j['summary']),
+    );
+  }
+}
+
+/// `sort` of `GET /titles/{id}/reviews`.
+enum ReviewSort {
+  recent('Newest'),
+  highest('Highest rated'),
+  lowest('Lowest rated');
+
+  const ReviewSort(this.label);
+  final String label;
+}
+
+// ---------------------------------------------------------------- downloads
+
+/// A download licence (`GET /me/downloads`); the answer to `POST` also has the file link.
+class DownloadLicence {
+  const DownloadLicence({
+    required this.id,
+    required this.titleId,
+    required this.title,
+    this.isSeries = false,
+    this.slug,
+    this.posterUrl,
+    this.episode,
+    this.quality = '',
+    this.expiresAt,
+    this.isExpired = false,
+    this.createdAt,
+    this.downloadUrl,
+  });
+  final String id, titleId, title, quality;
+  final bool isSeries, isExpired;
+  final String? slug, posterUrl, downloadUrl;
+  final EpisodeRef? episode;
+  final DateTime? expiresAt, createdAt;
+
+  factory DownloadLicence.fromJson(Map<String, dynamic> j) {
+    final t = j['title'] is Map ? j['title'] as Map : const {};
+    return DownloadLicence(
+      id: '${j['id']}',
+      titleId: '${t['id']}',
+      title: (t['title'] as String?) ?? '',
+      isSeries: t['type'] == 'series',
+      slug: t['slug'] as String?,
+      posterUrl: t['posterUrl'] as String?,
+      episode: EpisodeRef.parse(j['episode']),
+      quality: '${j['quality'] ?? ''}',
+      expiresAt: _date(j['expiresAt']),
+      isExpired: j['isExpired'] == true,
+      createdAt: _date(j['createdAt']),
+      downloadUrl: j['downloadUrl'] as String?,
     );
   }
 }

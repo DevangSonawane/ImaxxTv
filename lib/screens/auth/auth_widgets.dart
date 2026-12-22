@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/account/rewards.dart';
 import '../../core/api/api_client.dart';
 import '../../core/payments/payment_errors.dart';
 import '../../theme/app_theme.dart';
@@ -238,6 +239,8 @@ String friendlyError(Object e) {
   final payment = paymentError(e);
   if (payment != null) return payment;
   if (e is! ApiException) return 'Something went wrong. Please try again.';
+  final referral = referralError(e);
+  if (referral != null) return referral;
   switch (e.code) {
     case 'INVALID_CREDENTIALS':
       return 'Incorrect email/phone or password. Please try again or use a sign-in code.';
@@ -285,10 +288,35 @@ String friendlyError(Object e) {
       return 'That code isn\'t valid. Check the code on your TV.';
     case 'TV_CODE_ALREADY_USED':
       return 'That code has already been used. Get a new one on your TV.';
+    case 'PROFILE_REQUIRED':
+      return 'Choose a profile first.';
+    case 'EPISODE_REQUIRED':
+      return 'Choose an episode to watch.';
+    case 'VIDEO_NOT_AVAILABLE':
+      return 'This video isn\'t ready yet. Try again later.';
+    case 'DOWNLOADS_NOT_ALLOWED':
+      return 'This title can\'t be downloaded.';
+    case 'DOWNLOADS_REQUIRE_PLAN':
+      return 'Your plan doesn\'t include downloads.';
+    case 'DOWNLOAD_LIMIT_REACHED':
+      return 'You\'ve reached your plan\'s download limit. Delete a download first.';
+    case 'REVIEW_TEXT_NOT_ALLOWED':
+      return 'Kids profiles can rate, but not write reviews.';
+    case 'CANNOT_REPORT_OWN':
+      return 'You can\'t report your own review.';
+    case 'ALREADY_REPORTED':
+      return 'You\'ve already reported this review.';
+    case 'NOTHING_TO_REPORT':
+      return 'This rating has no text to report.';
+    case 'TOO_MANY_REPORTS':
+      return 'You\'ve sent a lot of reports. Try again in an hour.';
+    case 'TICKET_CLOSED':
+      return 'This request is closed. Start a new one.';
     case 'VALIDATION_ERROR':
       final f = e.fieldErrors;
       return f.isEmpty ? 'Please check your details.' : f.values.first;
     default:
+      if (e.status == 429 && e.retryAfter != null) return 'Too many attempts. Try again in ${_dur(e.retryAfter!)}.';
       return e.message;
   }
 }

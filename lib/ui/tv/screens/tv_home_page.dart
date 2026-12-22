@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
-import '../../../core/api/api_client.dart';
 import '../../../core/catalogue/catalogue_repository.dart';
 import '../../../data/mock_data.dart';
 import '../../../theme/app_theme.dart';
@@ -9,6 +8,7 @@ import '../../../widgets/art_image.dart';
 import '../tv_theme.dart';
 import '../widgets/tv_focusable.dart';
 import '../widgets/tv_rails.dart';
+import 'tv_browse_screen.dart';
 import 'tv_details_screen.dart';
 import 'tv_player_screen.dart';
 
@@ -22,6 +22,7 @@ class TvHomePage extends StatefulWidget {
 
 class _TvHomePageState extends State<TvHomePage> {
   late HomeView _view = catalogue.bundledHome();
+  List<(String, BrowseFilter)> _menus = const [];
   late final ValueNotifier<Media> _featured = ValueNotifier(_firstFeatured(_view));
 
   static Media _firstFeatured(HomeView v) =>
@@ -40,7 +41,15 @@ class _TvHomePageState extends State<TvHomePage> {
       if (!mounted) return;
       setState(() => _view = v);
       if (v.source == CatalogueSource.api) _featured.value = _firstFeatured(v);
-    } on ApiException catch (_) {
+      final (categories, genres) = await (catalogue.categories(), catalogue.genres()).wait;
+      if (!mounted) return;
+      setState(
+        () => _menus = [
+          for (final c in categories) (c.name, BrowseFilter(category: c.slug)),
+          for (final g in genres) (g.name, BrowseFilter(genre: g.slug)),
+        ],
+      );
+    } catch (_) {
       // Keep what is on screen.
     }
   }
@@ -76,11 +85,34 @@ class _TvHomePageState extends State<TvHomePage> {
                 TvRail(
                   key: ValueKey(s.id),
                   title: s.title ?? '',
+                  subtitle: s.subtitle,
                   style: _style(s),
                   items: s.items,
                   onOpen: _open,
                   onFocusItem: (m) => _featured.value = m,
                 ),
+            if (_menus.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(TvSize.safeX, 24, TvSize.safeX, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Browse', style: TvText.rail),
+                    const SizedBox(height: 20),
+                    Wrap(
+                      spacing: 16,
+                      runSpacing: 16,
+                      children: [
+                        for (final (name, filter) in _menus)
+                          TvButton(
+                            label: name,
+                            onSelect: () => Navigator.of(context).push(TvBrowseScreen.route(name, filter)),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
       ],

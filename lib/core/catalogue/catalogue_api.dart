@@ -35,6 +35,8 @@ class CatalogueApi {
 
   Future<dynamic> _rawGet(String path) => _guard(() => _api.get(path, headers: _headers));
   Future<dynamic> _rawPut(String path, {Object? body}) => _guard(() => _api.put(path, body: body, headers: _headers));
+  Future<dynamic> _rawPost(String path, {Object? body}) =>
+      _guard(() => _api.post(path, body: body, auth: true, headers: _headers));
   Future<dynamic> _rawDelete(String path) => _guard(() => _api.delete(path, headers: _headers));
 
   Map<String, String> get _headers {
@@ -86,12 +88,84 @@ class CatalogueApi {
   Future<PlayInfo> playEpisode(String episodeId) async =>
       PlayInfo.fromJson(await _get('/episodes/${_seg(episodeId)}/play'));
 
-  /// Every 60 s while the player is open.
-  Future<void> playbackHeartbeat(String sessionId) =>
-      _guard(() => _api.post('/playback/sessions/${_seg(sessionId)}/heartbeat', auth: true, headers: _headers));
+  /// While the player is open. Returns the seconds until the next one.
+  /// `410 SESSION_ENDED`: call play again.
+  Future<int?> playbackHeartbeat(String sessionId) async {
+    final d = await _rawPost('/playback/sessions/${_seg(sessionId)}/heartbeat');
+    return (d is Map ? d['nextHeartbeatSeconds'] as num? : null)?.toInt();
+  }
 
   /// When the player closes.
   Future<void> endPlayback(String sessionId) => _rawDelete('/playback/sessions/${_seg(sessionId)}');
+
+  /// Stops playback on another device of the account (a `deviceId` from
+  /// `409 SCREEN_LIMIT_REACHED`), which frees its screen.
+  Future<void> releaseDevice(String deviceId) => _rawDelete('/playback/devices/${_seg(deviceId)}');
+
+  /// Whether this viewer sees ads on [platform], and the admin's settings. No login needed.
+  Future<AdSettings> adSettings(String platform) async =>
+      AdSettings.fromJson(await _get('/ads/config', {'platform': platform}));
+
+  // ---------------------------------------------------------------- ratings & reviews
+
+  Future<ReviewPage> reviews(
+    String titleId, {
+    ReviewSort sort = ReviewSort.recent,
+    bool withText = true,
+    int page = 1,
+    int limit = 20,
+  }) async => ReviewPage.fromJson(
+    await _get('/titles/${_seg(titleId)}/reviews', {
+      'sort': sort.name,
+      'withText': '$withText',
+      'page': '$page',
+      'limit': '$limit',
+    }),
+  );
+
+  /// Kids profiles may only rate: `400 REVIEW_TEXT_NOT_ALLOWED` with a [body].
+  Future<({MyReview? review, RatingSummary summary})> saveReview(
+    String titleId,
+    int rating, {
+    String? body,
+    bool starsOnly = false,
+  }) async {
+    final d = await _rawPut(
+      '/titles/${_seg(titleId)}/review',
+      // A null body takes earlier text away; kids profiles must not send one at all.
+      body: {'rating': rating, if (!starsOnly) 'body': body},
+    ) as Map;
+    return (review: MyReview.parse(d['review']), summary: RatingSummary.fromJson(d['summary']));
+  }
+
+  Future<RatingSummary> deleteReview(String titleId) async =>
+      RatingSummary.fromJson((await _rawDelete('/titles/${_seg(titleId)}/review') as Map)['summary']);
+
+  /// [reason]: `spam`, `offensive`, `spoiler`, `other`.
+  Future<void> reportReview(String reviewId, String reason, {String? note}) =>
+      _rawPost('/reviews/${_seg(reviewId)}/report', body: {'reason': reason, 'note': ?note});
+
+  // ---------------------------------------------------------------- downloads (phones)
+
+  Future<List<DownloadLicence>> downloads() async => [
+    for (final d in (await _rawGet('/me/downloads') as List).whereType<Map<String, dynamic>>())
+      DownloadLicence.fromJson(d),
+  ];
+
+  /// Asking again for a title already on this device renews its licence and link.
+  Future<DownloadLicence> createDownload(String titleId, {String? episodeId, String? quality}) async =>
+      DownloadLicence.fromJson(
+        await _rawPost('/me/downloads', body: {'titleId': titleId, 'episodeId': ?episodeId, 'quality': ?quality})
+            as Map<String, dynamic>,
+      );
+
+  Future<void> deleteDownload(String id) => _rawDelete('/me/downloads/${_seg(id)}');
+
+  /// Returns the new expiry. `402 PAYMENT_REQUIRED`: access ended, delete the file.
+  Future<DateTime?> renewDownload(String id) async {
+    final d = await _rawPost('/me/downloads/${_seg(id)}/renew');
+    return d is Map && d['expiresAt'] is String ? DateTime.tryParse(d['expiresAt'] as String)?.toLocal() : null;
+  }
 
   Future<Person> person(String personId) async => Person.fromJson(await _get('/people/${_seg(personId)}'));
 

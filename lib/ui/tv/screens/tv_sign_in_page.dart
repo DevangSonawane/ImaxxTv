@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/account/inbox.dart';
 import '../../../core/auth/device_sign_in.dart';
 import '../../../core/auth/session.dart';
 import '../../../core/payments/billing.dart';
@@ -7,6 +8,7 @@ import '../../../theme/app_theme.dart';
 import '../tv_theme.dart';
 import '../widgets/tv_focusable.dart';
 import '../widgets/tv_qr_code.dart';
+import 'tv_help_screens.dart';
 import 'tv_settings_page.dart';
 
 /// The Account tab: who is signed in, or "sign in with your phone".
@@ -27,7 +29,7 @@ class _TvAccountPageState extends State<TvAccountPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([session, billing]),
+    listenable: Listenable.merge([session, billing, inbox]),
     builder: (context, _) {
       final user = session.user;
       if (user == null) return const TvDeviceCodeView();
@@ -51,9 +53,23 @@ class _TvAccountPageState extends State<TvAccountPage> {
                 TvButton(label: 'Switch profile', icon: Icons.people_alt_rounded, onSelect: session.switchProfile),
                 const SizedBox(width: 20),
                 TvButton(
-                  label: 'Audio & subtitles',
+                  label: 'Playback',
                   icon: Icons.surround_sound_rounded,
                   onSelect: () => Navigator.of(context).push(TvSettingsScreen.route()),
+                ),
+                const SizedBox(width: 20),
+                if (profile != null) ...[
+                  TvButton(
+                    label: inbox.unread > 0 ? 'Notifications (${inbox.unread})' : 'Notifications',
+                    icon: Icons.notifications_none_rounded,
+                    onSelect: () => Navigator.of(context).push(TvInboxScreen.route()),
+                  ),
+                  const SizedBox(width: 20),
+                ],
+                TvButton(
+                  label: 'Help',
+                  icon: Icons.help_outline_rounded,
+                  onSelect: () => Navigator.of(context).push(TvHelpScreen.route()),
                 ),
                 const SizedBox(width: 20),
                 TvButton(label: 'Sign out', icon: Icons.logout_rounded, onSelect: session.logout),
@@ -165,6 +181,10 @@ class _TvDeviceCodeViewState extends State<TvDeviceCodeView> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text('Sign in with your phone', style: TvText.display.copyWith(fontSize: 56)),
+                if (session.expiredReason != null) ...[
+                  const SizedBox(height: 16),
+                  Text(session.expiredReason!, style: TvText.bodyStrong.copyWith(color: AppColors.live)),
+                ],
                 const SizedBox(height: 32),
                 Text('1.  Open the IMAXX app on your phone${url == null ? '' : ', or go to $url'}', style: TvText.h2),
                 const SizedBox(height: 16),
@@ -203,10 +223,16 @@ class _TvDeviceCodeViewState extends State<TvDeviceCodeView> {
                     ],
                   ),
                 const SizedBox(height: 40),
-                TvButton(
-                  label: _signIn.error == null ? 'Get a new code' : 'Try again',
-                  autofocus: widget.autofocus,
-                  onSelect: _signIn.start,
+                Row(
+                  children: [
+                    TvButton(
+                      label: _signIn.error == null ? 'Get a new code' : 'Try again',
+                      autofocus: widget.autofocus,
+                      onSelect: _signIn.start,
+                    ),
+                    const SizedBox(width: 20),
+                    TvButton(label: 'Help', onSelect: () => Navigator.of(context).push(TvHelpScreen.route())),
+                  ],
                 ),
               ],
             ),

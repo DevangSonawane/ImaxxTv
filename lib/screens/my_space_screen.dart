@@ -1,16 +1,22 @@
 import 'package:flutter/material.dart';
 
+import '../core/account/inbox.dart';
 import '../core/auth/session.dart';
 import '../core/catalogue/catalogue_repository.dart';
+import '../core/downloads/downloads.dart';
 import '../core/payments/billing.dart';
 import '../data/mock_data.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/rails.dart';
 import 'account/account_screen.dart';
+import 'downloads_screen.dart';
+import 'help/help_screen.dart';
 import 'me_list_screen.dart';
+import 'notifications_screen.dart';
 import 'payments/subscription_screen.dart';
 import 'profiles/profile_avatar.dart';
+import 'rewards_screen.dart';
 import 'settings/app_settings_screen.dart';
 
 class MySpaceScreen extends StatefulWidget {
@@ -69,9 +75,25 @@ class _MySpaceScreenState extends State<MySpaceScreen> {
             children: [
               Text('My Space', style: AppText.h1),
               const Spacer(),
-              const Icon(Icons.cast_rounded),
-              const SizedBox(width: 18),
-              const Icon(Icons.menu_rounded),
+              ListenableBuilder(
+                listenable: inbox,
+                builder: (context, _) => IconButton(
+                  tooltip: 'Notifications',
+                  onPressed: () => _open(const NotificationsScreen()),
+                  icon: Badge(
+                    isLabelVisible: inbox.unread > 0,
+                    label: Text(inbox.unread > 99 ? '99+' : '${inbox.unread}'),
+                    backgroundColor: AppColors.gold,
+                    textColor: AppColors.onGold,
+                    child: const Icon(Icons.notifications_none_rounded),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'App Settings',
+                onPressed: () => _open(const AppSettingsScreen()),
+                icon: const Icon(Icons.settings_outlined),
+              ),
             ],
           ),
         ),
@@ -121,8 +143,27 @@ class _MySpaceScreenState extends State<MySpaceScreen> {
           ),
         ),
         const SizedBox(height: 20),
-        _tile(Icons.notifications_none_rounded, 'Notifications', 'New arrivals & reminders', gradient),
-        _tile(Icons.download_rounded, 'Downloads', '3 titles · 2.4 GB', gradient),
+        ListenableBuilder(
+          listenable: Listenable.merge([inbox, downloads]),
+          builder: (context, _) => Column(
+            children: [
+              _tile(
+                Icons.notifications_none_rounded,
+                'Notifications',
+                inbox.unread > 0 ? '${inbox.unread} new' : 'New arrivals & reminders',
+                gradient,
+                () => _open(const NotificationsScreen()),
+              ),
+              _tile(
+                Icons.download_rounded,
+                'Downloads',
+                downloads.summary,
+                gradient,
+                () => _open(const DownloadsScreen()),
+              ),
+            ],
+          ),
+        ),
         if (_continue.isNotEmpty)
           ContinueWatchingRail(title: 'Continue Watching', items: _continue, onRemove: catalogue.removeFromHistory),
         if (_myList.isNotEmpty)
@@ -137,6 +178,13 @@ class _MySpaceScreenState extends State<MySpaceScreen> {
           'Your plan, rentals and payments',
           gradient,
           () => Navigator.of(context).push(SmoothRoute(const SubscriptionScreen())),
+        ),
+        _tile(
+          Icons.card_giftcard_rounded,
+          'Refer & earn',
+          'Invite friends and use your coins',
+          gradient,
+          () => _open(const RewardsScreen()),
         ),
         _tile(
           Icons.tv_rounded,
@@ -156,15 +204,23 @@ class _MySpaceScreenState extends State<MySpaceScreen> {
         _tile(
           Icons.settings_outlined,
           'App Settings',
-          'Audio language, Dolby audio, subtitles',
+          'Audio, subtitles, autoplay, downloads',
           gradient,
           () => Navigator.of(context).push(SmoothRoute(const AppSettingsScreen())),
         ),
-        _tile(Icons.help_outline_rounded, 'Help & Support', '', gradient),
+        _tile(
+          Icons.help_outline_rounded,
+          'Help & Support',
+          'Answers, contact us, legal',
+          gradient,
+          () => _open(const HelpScreen()),
+        ),
         _tile(Icons.logout_rounded, 'Sign Out', session.user?.handle ?? '', gradient, session.logout),
       ],
     );
   }
+
+  void _open(Widget page) => Navigator.of(context).push(SmoothRoute<void>(page));
 
   /// "Premium · 4K", or that there is no plan; blank until it is known.
   String get _planLine {

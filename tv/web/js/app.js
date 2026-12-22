@@ -56,11 +56,12 @@
   }
 
   function showTab(name, keepFocus) {
+    Sheets.clear();
     tab = name;
     history = [];
     setTabUI();
     render(name);
-    if (name === 'account') { if (Api.user()) loadPlan(); else startSignIn(); }
+    if (name === 'account') { if (Api.user()) { loadPlan(); loadUnread(); } else startSignIn(); }
     if (!keepFocus) Focus.first(name === 'home' ? '.hero .btn' : name === 'search' ? '.key' : '#page .focusable');
   }
 
@@ -85,10 +86,16 @@
     Api.entitlements(function (err) { if (!err && view === 'account') redraw('account'); });
   }
 
+  function loadUnread() {
+    if (!Api.profile()) return;
+    Api.inbox(1, function (err) { if (!err && view === 'account' && !Sheets.isOpen()) redraw('account'); });
+  }
+
   /* ---- paywall (402): the phone or the website pays, this notices and plays ---- */
 
   /* [err]: the 402; [retry]: plays the title again. */
   function openPaywall(t, err, retry) {
+    Sheets.clear();
     var f = Focus.get();
     var w = wall = {
       id: t.id, title: t.title, message: err.message, options: (err.details && err.details.options) || {},
@@ -155,6 +162,7 @@
   }
 
   function openProfiles(message) {
+    Sheets.clear();
     history = [];
     render('profiles');
     Focus.reset();
@@ -220,10 +228,10 @@
     refreshHome();
   }
 
-  Api.onSignedOut = function () {
+  Api.onSignedOut = function (reason) {
     if (Player.isOpen()) Player.close();
     showTab('home');
-    toast('You were signed out. Please sign in again.');
+    toast(reason);
   };
   // The 12-hour unlock ran out: back to the profiles, where the PIN pad is.
   Api.onLocked = function () {
@@ -234,8 +242,8 @@
   };
 
   function openDetails(id) {
-    var f = Focus.get();
-    history.push({ view: tab, focusId: f && f.getAttribute('data-id'), focusAction: f && f.getAttribute('data-action') });
+    var sheets = Sheets.stash(), f = Focus.get(); // the focus is back under the sheets now
+    history.push({ view: view, id: detailsId, sheets: sheets, focusId: f && f.getAttribute('data-id'), focusAction: f && f.getAttribute('data-action') });
     render('details', id);
     Focus.reset();
     Focus.first('.details .btn');
@@ -257,6 +265,21 @@
     Api.loadTitle(t, function (err) {
       t.error = err ? (err.code === 'TITLE_NOT_FOUND' ? 'This title isn\'t available.' : err.message) : null;
       redrawDetails(t.id);
+    });
+  }
+
+  /* Rating and reporting need a profile. */
+  function rate(t) {
+    if (!Api.profile()) { needSignIn(); return; }
+    Sheets.rate(t, function () { redrawDetails(t.id, '#page [data-action="rate"]'); });
+  }
+  function report(t) {
+    if (!Api.profile()) { needSignIn(); return; }
+    Sheets.report(t.id, null, t.title);
+  }
+  function openLink(idOrSlug) {
+    Api.resolve(idOrSlug, function (err, t) {
+      if (err) toast(err.code === 'TITLE_NOT_FOUND' ? 'This title isn\'t available.' : err.message); else openDetails(t.id);
     });
   }
 
@@ -287,7 +310,7 @@
     function opened(err, src) {
       opening = false;
       if (view !== from) { Api.endSession(src); return; } // left the page meanwhile
-      if (err && err.status === 402) { openPaywall(t, err, function () { play(t, trailerOnly, ep); }); return; }
+      if (err && solve(err, t, trailerOnly, ep)) return;
       if (err || !src) { toast(err && err.code !== 'TRAILER_NOT_FOUND' ? err.message : t.title + ' is coming soon to IMAXX TV'); return; }
       Player.open(src, function () {
         // Fresh Resume label, episode progress and continue-watching row.
@@ -298,6 +321,16 @@
     }
     if (trailerOnly) Api.trailer(t, opened); else Api.play(t, ep || null, opened);
   }
+
+  /* Opens the page for a 402 (subscribe) or a 409 (too many screens); they play again after. */
+  function solve(err, t, trailerOnly, ep) {
+    function again() { play(t, trailerOnly, ep); }
+    if (err.status === 402) openPaywall(t, err, again);
+    else if (err.code === 'SCREEN_LIMIT_REACHED') Sheets.screens(err, again);
+    else return false;
+    return true;
+  }
+  Player.onProblem = function (err, t, ep) { Player.close(); solve(err, t, false, ep); };
 
   function runSearch() {
     var results = document.getElementById('results');
@@ -322,10 +355,11 @@
     if (view === 'profiles') { if (Api.profile() || !Api.user()) showTab('home'); else Platform.exitApp(); return; }
     if (history.length) {
       var prev = history.pop();
-      render(prev.view);
+      render(prev.view, prev.id);
       Focus.reset();
-      var sel = prev.focusId ? '#page .focusable[data-id="' + prev.focusId + '"][data-action="' + prev.focusAction + '"]' : '#page .focusable';
+      var sel = prev.focusAction ? '#page .focusable' + (prev.focusId ? '[data-id="' + prev.focusId + '"]' : '') + '[data-action="' + prev.focusAction + '"]' : '#page .focusable';
       Focus.first(document.querySelector(sel) ? sel : '#page .focusable');
+      Sheets.restore(prev.sheets);
       return;
     }
     if (tab !== 'home') { showTab('home'); return; }
@@ -335,7 +369,15 @@
   function activate(el) {
     var action = el.getAttribute('data-action');
     var id = el.getAttribute('data-id');
-    if (action === 'open') openDetails(id);
+    if (action === 'sheet') Sheets.pick(el.getAttribute('data-value'));
+    else if (action === 'rate') rate(Views.title(id));
+    else if (action === 'report') report(Views.title(id));
+    else if (action === 'person') Sheets.person(id, el.textContent);
+    else if (action === 'category') Sheets.browse(el.textContent, { category: id });
+    else if (action === 'browse') Sheets.browse(C.menus[id].name, C.menus[id].filter);
+    else if (action === 'inbox') Sheets.inbox(openLink);
+    else if (action === 'help') Sheets.help(Api.settings);
+    else if (action === 'open') openDetails(id);
     else if (action === 'play' || action === 'trailer') {
       var ep = el.getAttribute('data-episode');
       play(Views.title(id), action === 'trailer', ep && { id: ep, label: el.getAttribute('data-label') });
@@ -351,8 +393,8 @@
     else if (action === 'checkpaid') checkPaid(wall, true);
     else if (action === 'closepaywall') closePaywall();
     else if (action === 'newcode') startSignIn();
-    else if (action === 'setaudio' || action === 'setsubs') {
-      if (action === 'setaudio') PlaySettings.nextAudio(); else PlaySettings.nextSubtitles();
+    else if (action === 'setaudio' || action === 'setsubs' || action === 'setnext') {
+      if (action === 'setaudio') PlaySettings.nextAudio(); else if (action === 'setsubs') PlaySettings.nextSubtitles(); else PlaySettings.toggleAutoplay();
       render('account');
       Focus.reset();
       Focus.first('[data-action="' + action + '"]');
@@ -372,12 +414,16 @@
   function toast(msg) {
     var o = document.getElementById('overlay');
     o.innerHTML = '<div class="toast">' + msg.replace(/</g, '&lt;') + '</div>';
-    setTimeout(function () { o.innerHTML = ''; }, 2500);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { o.innerHTML = ''; }, 2500);
   }
+  var toastTimer = null;
+  window.Toast = toast;
 
   // Focusing a tab switches the page (like the Flutter TV app).
   // Focusing a card on Home updates the hero + backdrop.
   Focus.onChange(function (el) {
+    if (Sheets.isOpen()) return;
     var t = el.getAttribute('data-tab');
     if (t && t !== tab) { showTab(t, true); return; }
     if (view === 'home' && el.classList.contains('card')) {
@@ -388,6 +434,15 @@
   });
 
   document.addEventListener('keydown', function (e) {
+    if (Sheets.isOpen()) {
+      var k = Platform.keyName(e), on = Focus.get();
+      if (!k) return;
+      e.preventDefault();
+      if (k === 'back') { if (!Sheets.back()) Platform.exitApp(); }
+      else if (k === 'ok') { if (on) activate(on); }
+      else if (k === 'left' || k === 'right' || k === 'up' || k === 'down') Focus.move(k);
+      return;
+    }
     // Number keys on the remote type the PIN.
     if (view === 'pin' && e.keyCode >= 48 && e.keyCode <= 57) { digit(String(e.keyCode - 48)); e.preventDefault(); return; }
     var name = Platform.keyName(e);
@@ -411,13 +466,40 @@
   function refreshHome() {
     Api.loadHome(function (live) {
       if (!live || view !== 'home' || Player.isOpen()) return;
+      if (!C.menus) loadMenus();
       render('home');
       Focus.reset();
       Focus.first('.hero .btn');
     });
   }
 
+  function loadMenus() {
+    C.menus = [];
+    Api.menus(function (list) {
+      C.menus = list;
+      if (!list.length || view !== 'home' || Player.isOpen()) return;
+      var end = document.querySelector('#page .scroller'), box = document.createElement('div');
+      box.innerHTML = Views.browseChips();
+      end.appendChild(box.firstChild);
+    });
+  }
+
+  /* Maintenance and forced updates cover the app; "Try again" asks again. */
+  function checkStatus() {
+    Api.config(function (err, cfg) { if (!err) cover(cfg); });
+  }
+  function cover(cfg) {
+    var was = Sheets.gated();
+    Sheets.status(cfg, checkStatus);
+    if (Sheets.gated()) { if (Player.isOpen()) Player.close(); }
+    else if (was) { if (Api.user() && !people.length) openProfiles(); else if (view === 'home') refreshHome(); }
+  }
+  Api.onMaintenance = function (message) {
+    if (!Sheets.gated()) cover({ maintenance: { enabled: true, message: message } });
+  };
+
   showTab('home');
+  checkStatus();
   if (Api.user()) openProfiles(); // signed in on an earlier run
   else refreshHome();
 })();

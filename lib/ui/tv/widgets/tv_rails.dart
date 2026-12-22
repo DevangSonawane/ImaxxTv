@@ -80,9 +80,11 @@ class TvRail extends StatelessWidget {
     this.onFocusItem,
     this.style = TvRailStyle.poster,
     this.autofocusFirst = false,
+    this.subtitle,
   });
 
   final String title;
+  final String? subtitle;
   final List<Media> items;
   final TvRailStyle style;
   final ValueChanged<Media> onOpen;
@@ -106,7 +108,13 @@ class TvRail extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(left: TvSize.safeX, bottom: 12),
-            child: Text(title, style: TvText.rail),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TvText.rail),
+                if (subtitle != null && subtitle!.isNotEmpty) Text(subtitle!, style: TvText.caption),
+              ],
+            ),
           ),
           SizedBox(
             height: card.height * TvSize.focusScale + 24,

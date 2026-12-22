@@ -11,12 +11,10 @@ import '../../../data/mock_data.dart';
 import '../../../theme/app_theme.dart';
 import '../tv_theme.dart';
 import '../widgets/tv_focusable.dart';
+import '../widgets/tv_page.dart';
 import 'tv_paywall_screen.dart';
 import 'tv_sign_in_page.dart';
-
-void _tvNotice(BuildContext context, String text) => ScaffoldMessenger.maybeOf(context)
-  ?..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(text, style: TvText.bodyStrong)));
+import 'tv_title_actions.dart';
 
 /// Play on the big screen: the main video from the resume point. Signed out → the
 /// sign-in screen; not covered by the account → "Scan to subscribe", then it plays.
@@ -30,23 +28,30 @@ Future<void> _open(BuildContext context, Media m, Future<PlaySource?> Function()
   try {
     final src = await get();
     if (!context.mounted) return catalogue.discard(src);
-    if (src == null) return _tvNotice(context, '${m.title} is coming soon to IMAXX TV');
+    if (src == null) return tvNotice(context, '${m.title} is coming soon to IMAXX TV');
     await nav.push(TvPlayerScreen.route(m, src));
   } on ApiException catch (e) {
     if (!context.mounted) return;
     if (e.code == CatalogueRepository.signInRequired) {
       await nav.push(TvSignInScreen.route());
-    } else if (e.status == 402) {
-      final unlocked = await nav.push(TvPaywallScreen.route(m, e));
-      if (unlocked == true && context.mounted) await _open(context, m, get);
-    } else {
-      _tvNotice(context, e.message);
+    } else if (await _solve(context, m, e) && context.mounted) {
+      await _open(context, m, get);
     }
   }
 }
 
+/// Too many screens → stop one; no access → "Scan to subscribe"; else a message.
+/// True when it can be tried again.
+Future<bool> _solve(BuildContext context, Media m, ApiException e) async {
+  final nav = Navigator.of(context);
+  if (e.code == 'SCREEN_LIMIT_REACHED') return await nav.push(TvScreenLimitScreen.route(e)) ?? false;
+  if (e.status == 402) return await nav.push(TvPaywallScreen.route(m, e)) ?? false;
+  tvNotice(context, e.message);
+  return false;
+}
+
 /// Full-screen player driven by the remote:
-/// OK / Play-Pause = play/pause · ← / → (and Rewind / Fast-forward) = −/+10 s ·
+/// OK / Play-Pause = play/pause (OK = "Skip intro" / "Next episode" while one shows) · ← / → (and Rewind / Fast-forward) = −/+10 s ·
 /// ↑ / ↓ = show controls · Back = exit.
 class TvPlayerScreen extends StatefulWidget {
   const TvPlayerScreen({super.key, required this.media, required this.source});
@@ -69,6 +74,9 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
   bool _chrome = true, _wasPlaying = false;
   Timer? _hide;
 
+  /// The problem already shown, so its screen opens once.
+  ApiException? _shown;
+
   @override
   void initState() {
     super.initState();
@@ -81,7 +89,49 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
     if (playing && !_wasPlaying) _showChrome();
     if (!playing && _p.atEnd) _chrome = true;
     _wasPlaying = playing;
+    final problem = _p.problem;
+    if (problem == null) {
+      _shown = null;
+    } else if (!identical(problem, _shown)) {
+      _shown = problem;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _solveHere(problem));
+    }
     setState(() {});
+  }
+
+  Future<void> _solveHere(ApiException e) async {
+    if (mounted && await _solve(context, widget.media, e) && mounted) _p.retry();
+  }
+
+  bool get _isMain => !_p.source.isTrailer;
+  bool get _hasPanel => _p.hasTrackOptions || _isMain;
+
+  /// OK: what the button on screen says, else play / pause.
+  void _ok() {
+    if (_p.problem != null) {
+      _solveHere(_p.problem!);
+    } else if (_p.error != null) {
+      _p.retry();
+    } else if (_p.canSkipIntro) {
+      _p.skipIntro();
+    } else if (_p.canPlayNext) {
+      _p.playNext();
+    } else {
+      _togglePlay();
+    }
+  }
+
+  void _report() {
+    _v.pause();
+    Navigator.of(context).push(
+      tvRoute<void>(
+        TvReportScreen(
+          titleId: _p.source.progress?.titleId ?? widget.media.id,
+          episodeId: _p.source.progress?.episodeId,
+          name: _p.source.label,
+        ),
+      ),
+    );
   }
 
   void _showChrome() {
@@ -107,19 +157,19 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
     PageRouteBuilder<void>(
       opaque: false,
       barrierColor: Colors.black54,
-      pageBuilder: (_, _, _) => _TracksPanel(player: _p),
+      pageBuilder: (_, _, _) => _TracksPanel(player: _p, onReport: _isMain ? _report : null),
     ),
   );
 
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
     final k = e.logicalKey;
-    if (k == LogicalKeyboardKey.select ||
-        k == LogicalKeyboardKey.enter ||
-        k == LogicalKeyboardKey.space ||
-        k == LogicalKeyboardKey.mediaPlayPause ||
-        k == LogicalKeyboardKey.gameButtonA) {
+    if (k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.gameButtonA) {
+      if (e is KeyDownEvent) _ok();
+    } else if (k == LogicalKeyboardKey.space || k == LogicalKeyboardKey.mediaPlayPause) {
       if (e is KeyDownEvent) _togglePlay();
+    } else if (k == LogicalKeyboardKey.mediaTrackNext && _p.source.next != null) {
+      if (e is KeyDownEvent) _p.playNext();
     } else if (k == LogicalKeyboardKey.mediaPlay) {
       _v.play();
       _showChrome();
@@ -130,7 +180,7 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
       _seek(-10);
     } else if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.mediaFastForward) {
       _seek(10);
-    } else if (k == LogicalKeyboardKey.arrowDown && _p.hasTrackOptions) {
+    } else if (k == LogicalKeyboardKey.arrowDown && _hasPanel) {
       _openTracks();
     } else if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) {
       _showChrome();
@@ -171,7 +221,11 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
           children: [
             Center(
               child: _p.error != null
-                  ? Text(_p.error!, style: TvText.body)
+                  ? Text(
+                      '${_p.error!}${_p.source.reload == null ? '' : '\n\nOK  try again      BACK  exit'}',
+                      style: TvText.body,
+                      textAlign: TextAlign.center,
+                    )
                   : v.isInitialized
                   ? AspectRatio(aspectRatio: v.aspectRatio, child: VideoPlayer(_v))
                   : const CircularProgressIndicator(color: AppColors.gold),
@@ -208,7 +262,7 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(widget.source.label, style: TvText.h1),
+                      Text(_p.source.label, style: TvText.h1),
                       const Spacer(),
                       Row(
                         children: [
@@ -238,7 +292,7 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
                       const SizedBox(height: 16),
                       Text(
                         'OK  play / pause      ◀ ▶  10 s      '
-                        '${_p.hasTrackOptions ? '▼  audio & subtitles      ' : ''}BACK  exit',
+                        '${_hasPanel ? '▼  audio, subtitles & more      ' : ''}BACK  exit',
                         style: TvText.caption,
                       ),
                     ],
@@ -246,6 +300,19 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
                 ),
               ),
             ),
+            if (_p.error == null && (_p.canSkipIntro || _p.canPlayNext))
+              Positioned(
+                right: TvSize.safeX,
+                bottom: _chrome ? 220 : 90,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 18),
+                  decoration: BoxDecoration(gradient: AppColors.goldGradient, borderRadius: BorderRadius.circular(40)),
+                  child: Text(
+                    _p.canSkipIntro ? 'OK  Skip intro' : 'OK  Next: ${_p.source.nextLabel ?? 'episode'}',
+                    style: TvText.button.copyWith(color: AppColors.onGold),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -254,8 +321,9 @@ class _TvPlayerScreenState extends State<TvPlayerScreen> {
 }
 
 class _TracksPanel extends StatelessWidget {
-  const _TracksPanel({required this.player});
+  const _TracksPanel({required this.player, this.onReport});
   final PlaybackController player;
+  final VoidCallback? onReport;
 
   @override
   Widget build(BuildContext context) {
@@ -301,7 +369,22 @@ class _TracksPanel extends StatelessWidget {
                       selected: player.subtitle?.url == t.url,
                       onSelect: () => choose(() => player.selectSubtitle(t)),
                     ),
+                  const SizedBox(height: 40),
                 ],
+                if (player.source.next != null)
+                  _TrackOption(
+                    label: 'Next episode',
+                    selected: false,
+                    autofocus: !player.hasTrackOptions,
+                    onSelect: () => choose(player.playNext),
+                  ),
+                if (onReport != null)
+                  _TrackOption(
+                    label: 'Report a problem',
+                    selected: false,
+                    autofocus: !player.hasTrackOptions && player.source.next == null,
+                    onSelect: () => choose(onReport!),
+                  ),
               ],
             ),
           ),

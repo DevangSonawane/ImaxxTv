@@ -14,7 +14,8 @@
   }
 
   function candidates() {
-    var all = document.querySelectorAll('.focusable');
+    // An open sheet (sheets.js) keeps the focus to itself.
+    var all = (document.querySelector('#sheet.open') || document).querySelectorAll('.focusable');
     var out = [];
     for (var i = 0; i < all.length; i++) if (visible(all[i])) out.push(all[i]);
     return out;
@@ -94,7 +95,8 @@
     move: move,
     reset: function () { current = null; },
     first: function (selector) {
-      var el = document.querySelector(selector);
+      var el = document.querySelector(selector), sheet = document.querySelector('#sheet.open');
+      if (sheet && !sheet.contains(el)) el = sheet.querySelector('.focused') || sheet.querySelector('.focusable');
       if (el) set(el); else { current = null; set(candidates()[0]); }
     },
     onChange: function (fn) { listeners.push(fn); }

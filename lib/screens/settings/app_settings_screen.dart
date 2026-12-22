@@ -41,6 +41,14 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
     if (code != null) playbackSettings.setSubtitleLanguage(code == 'off' ? null : code);
   }
 
+  Future<void> _pickQuality() async {
+    final q = await _pick<String>('Download quality', [
+      ('best', 'Best available'),
+      for (final q in PlaybackSettings.downloadQualities) (q, q),
+    ], playbackSettings.downloadQuality ?? 'best');
+    if (q != null) playbackSettings.setDownloadQuality(q == 'best' ? null : q);
+  }
+
   Future<T?> _pick<T>(String title, List<(T, String)> options, T current) => showModalBottomSheet<T>(
     context: context,
     backgroundColor: AppColors.surface,
@@ -113,10 +121,35 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                 ),
               ],
             ),
+            _Section(
+              title: 'Playback',
+              children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.skip_next_outlined, color: AppColors.textMuted),
+                  title: Text('Autoplay next episode', style: AppText.bodyStrong),
+                  subtitle: Text('When an episode ends', style: AppText.caption),
+                  value: s.autoplayNext,
+                  activeThumbColor: AppColors.gold,
+                  onChanged: s.setAutoplayNext,
+                ),
+              ],
+            ),
+            _Section(
+              title: 'Downloads',
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.download_outlined, color: AppColors.textMuted),
+                  title: Text('Download quality', style: AppText.bodyStrong),
+                  subtitle: Text(s.downloadQuality ?? 'Best available', style: AppText.caption),
+                  trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textDim),
+                  onTap: _pickQuality,
+                ),
+              ],
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 16, 4, 0),
               child: Text(
-                'Applied when a video starts, when the title offers that language. '
+                'Languages are applied when a video starts, when the title offers that language. '
                 'You can still change audio and subtitles in the player.',
                 style: AppText.caption.copyWith(color: AppColors.textDim),
               ),

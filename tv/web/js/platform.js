@@ -20,7 +20,8 @@
     pause: [19],
     stop: [413],
     rewind: [412],
-    forward: [417]
+    forward: [417],
+    next: [10233 /* Tizen */, 176 /* media key */]
   };
 
   var byCode = {};
@@ -31,7 +32,7 @@
   // Samsung only delivers media keys to apps that register them.
   if (platform === 'tizen') {
     try {
-      ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaRewind', 'MediaFastForward'].forEach(function (k) {
+      ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaRewind', 'MediaFastForward', 'MediaTrackNext'].forEach(function (k) {
         window.tizen.tvinputdevice.registerKey(k);
       });
     } catch (e) { /* not available in the emulator / browser */ }

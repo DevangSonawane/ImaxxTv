@@ -110,8 +110,8 @@ class _BillingScreenState extends State<BillingScreen> {
     final failed = e.status == 'failed';
     final title = [if (e.item.isNotEmpty) e.item else 'IMAXX TV', ?e.purposeLabel].join(' · ');
     final details = [
-      if (e.paidAt != null) shortDate(e.paidAt!, alwaysYear: true),
-      if (e.kind == 'rent') 'Rental' else if (e.kind == 'buy') 'Purchase',
+      if ((e.paidAt ?? e.createdAt) != null) shortDate((e.paidAt ?? e.createdAt)!, alwaysYear: true),
+      ?e.kindLabel,
       if (e.method != null) e.method!.toUpperCase(),
     ].join(' · ');
     return PaymentCard(

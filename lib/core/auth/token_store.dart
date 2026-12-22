@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../app/app_info.dart';
+
 /// Keeps the token pair and this install's deviceId in the platform keystore.
 /// Tokens are also cached in memory so each request doesn't hit the keystore.
 class TokenStore {
@@ -14,6 +16,8 @@ class TokenStore {
   static const _kRefresh = 'auth.refreshToken';
   static const _kDevice = 'device.id';
   static const _kProfile = 'profile.lastId';
+  static const _kUser = 'user.lastId';
+  static const _kReferral = 'referral.pendingCode';
 
   String? _access, _refresh;
   bool _loaded = false;
@@ -57,11 +61,21 @@ class TokenStore {
     await _s.delete(key: _kAccess);
     await _s.delete(key: _kRefresh);
     await _s.delete(key: _kProfile);
+    await _s.delete(key: _kUser);
   }
 
   Future<String?> lastProfileId() => _s.read(key: _kProfile);
   Future<void> setLastProfileId(String? id) =>
       id == null ? _s.delete(key: _kProfile) : _s.write(key: _kProfile, value: id);
+
+  /// Whose files (downloads) belong to this sign-in, readable without a connection.
+  Future<String?> lastUserId() => _s.read(key: _kUser);
+  Future<void> setLastUserId(String id) => _s.write(key: _kUser, value: id);
+
+  /// A friend's referral code from a `/r/<code>` link, kept until there is an account to add it to.
+  Future<String?> pendingReferral() => _s.read(key: _kReferral);
+  Future<void> setPendingReferral(String? code) =>
+      code == null ? _s.delete(key: _kReferral) : _s.write(key: _kReferral, value: code);
 
   /// Generated once on first launch and kept forever (survives logout).
   Future<String> deviceId() async {
@@ -75,14 +89,17 @@ class TokenStore {
   /// `android_tv`, `fire_tv` or `jio_stb` when running on a television; null on phones.
   static String? tvPlatform;
 
+  /// What this app calls itself to the API (sign-in, `/app/config`, `/ads/config`).
+  static String get platform => tvPlatform ?? (Platform.isIOS ? 'ios' : 'android');
+
   static const _tvNames = {'android_tv': 'Android TV', 'fire_tv': 'Fire TV', 'jio_stb': 'Jio set-top box'};
 
   /// The `device` object every login sends.
   Future<Map<String, dynamic>> device() async => {
     'deviceId': await deviceId(),
-    'platform': tvPlatform ?? (Platform.isIOS ? 'ios' : 'android'),
-    'deviceName': _tvNames[tvPlatform] ?? (Platform.isIOS ? 'iPhone' : 'Android phone'),
-    'appVersion': '1.0.0',
+    'platform': platform,
+    'deviceName': AppInfo.deviceName ?? _tvNames[tvPlatform] ?? (Platform.isIOS ? 'iPhone' : 'Android phone'),
+    'appVersion': AppInfo.version,
   };
 
   static String _uuidV4() {

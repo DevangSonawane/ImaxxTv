@@ -25,7 +25,7 @@ class ApiException implements Exception {
   /// `details.attemptsLeft` on OTP_INVALID / PIN_INVALID.
   int? get attemptsLeft => (details?['attemptsLeft'] as num?)?.toInt();
 
-  /// `details.retryAfter` on RATE_LIMITED / OTP_COOLDOWN.
+  /// Seconds to wait, on any `429` (RATE_LIMITED, OTP_COOLDOWN, TOO_MANY_*).
   int? get retryAfter => (details?['retryAfter'] as num?)?.toInt();
 
   /// Field errors from VALIDATION_ERROR, keyed by path.
@@ -40,6 +40,12 @@ class ApiException implements Exception {
   }
 
   static const network = 'NETWORK_ERROR';
+
+  /// The service is paused (`503 MAINTENANCE`), not the account's fault.
+  bool get isMaintenance => code == 'MAINTENANCE';
+
+  /// Nothing wrong with the request: offline, server trouble or rate limit. Try later.
+  bool get isTemporary => code == network || status >= 500 || status == 429;
 
   @override
   String toString() => 'ApiException($status $code: $message)';
@@ -64,6 +70,12 @@ class ApiClient {
 
   /// Called when the session can't be recovered (revoked / refresh expired).
   void Function()? onSessionExpired;
+
+  /// `503 MAINTENANCE` from any call, with the message to show full screen.
+  void Function(String message)? onMaintenance;
+
+  /// `403 ACCOUNT_BLOCKED` from a signed-in call: sign out and say why.
+  void Function()? onAccountBlocked;
 
   Future<String?>? _refreshing;
 
@@ -128,7 +140,9 @@ class ApiClient {
       status: res.statusCode,
       details: err?['details'] as Map<String, dynamic>?,
     );
-    if (e.code == 'RATE_LIMITED' || e.code == 'OTP_COOLDOWN') {
+    if (e.isMaintenance) onMaintenance?.call(e.message);
+    if (auth && e.code == 'ACCOUNT_BLOCKED') onAccountBlocked?.call();
+    if (e.status == 429) {
       final ra = int.tryParse(res.headers['retry-after'] ?? '');
       if (ra != null && e.retryAfter == null) {
         throw ApiException(e.code, e.message, status: e.status, details: {...?e.details, 'retryAfter': ra});
@@ -167,7 +181,8 @@ class ApiClient {
         final now = await _tokens.refreshToken();
         if (now != null && now != rt) return _tokens.accessToken();
       }
-      if (e.code == ApiException.network) rethrow;
+      // Maintenance or a bad connection must not sign anyone out.
+      if (e.isTemporary) rethrow;
       return null;
     }
   }

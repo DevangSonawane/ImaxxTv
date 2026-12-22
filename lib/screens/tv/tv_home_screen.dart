@@ -106,12 +106,13 @@ class _TvHomeScreenState extends State<TvHomeScreen> {
     return switch ((s.type, s.style)) {
       (HomeRowType.continueWatching, _) => ContinueWatchingRail(
         title: title.isEmpty ? 'Continue Watching for You' : title,
+        subtitle: s.subtitle,
         items: s.items,
         onRemove: catalogue.removeFromHistory,
       ),
-      (HomeRowType.top10, _) || (_, CardStyle.numbered) => Top10Rail(title: title, items: s.items),
-      (_, CardStyle.landscape) => WideRail(title: title, items: s.items),
-      _ => PosterRail(title: title, items: s.items, large: s.large),
+      (HomeRowType.top10, _) || (_, CardStyle.numbered) => Top10Rail(title: title, subtitle: s.subtitle, items: s.items),
+      (_, CardStyle.landscape) => WideRail(title: title, subtitle: s.subtitle, items: s.items),
+      _ => PosterRail(title: title, subtitle: s.subtitle, items: s.items, large: s.large),
     };
   }
 

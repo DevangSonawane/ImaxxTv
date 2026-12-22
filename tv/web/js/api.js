@@ -11,6 +11,7 @@
 (function () {
   'use strict';
 
+  var VERSION = '1.0.0'; // sent with every sign-in and to /app/config
   var BASE = window.IMAXX_API_BASE || 'https://imaxx-api-746079734000.asia-south1.run.app/api/v1';
   var C = window.IMAXX_CATALOG;
 
@@ -53,6 +54,8 @@
   }
 
   var NAMES = { tizen: 'Samsung TV', webos: 'LG TV', vidaa: 'VIDAA TV' };
+  // The API only takes TV platforms: a desktop browser (testing) counts as VIDAA.
+  function platform() { return NAMES[window.Platform.name] ? window.Platform.name : 'vidaa'; }
   function device() {
     if (!S.deviceId) {
       S.deviceId = 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, function () {
@@ -60,9 +63,8 @@
       });
       store();
     }
-    // The API only takes TV platforms: a desktop browser (testing) counts as VIDAA.
-    var p = NAMES[window.Platform.name] ? window.Platform.name : 'vidaa';
-    return { deviceId: S.deviceId, platform: p, deviceName: NAMES[p], appVersion: '1.0.0' };
+    var p = platform();
+    return { deviceId: S.deviceId, platform: p, deviceName: NAMES[p], appVersion: VERSION };
   }
 
   /* ---- requests: cb(err, data), err = { code, message, status, details } ---- */
@@ -82,6 +84,7 @@
       try { json = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
       if (json && json.success === true) return finish(null, json.data);
       var e = (json && json.error) || {};
+      if (e.code === 'MAINTENANCE' && Api.onMaintenance) Api.onMaintenance(e.message);
       finish({ code: e.code || 'INTERNAL_ERROR', message: e.message || 'Something went wrong.', status: x.status, details: e.details });
     };
     x.onerror = function () { finish({ code: 'NETWORK_ERROR', message: 'Could not reach IMAXX TV.', status: 0 }); };
@@ -104,23 +107,28 @@
   }
 
   /* send() plus: refresh once on TOKEN_EXPIRED, and tell the app when the sign-in is
-     gone (Api.onSignedOut) or the profile needs its PIN again (Api.onLocked). */
+     gone or blocked (Api.onSignedOut) or the profile needs its PIN again (Api.onLocked). */
   function request(method, path, body, cb) {
     var token = S.accessToken;
     function dead(err) {
-      if (token && S.accessToken) { signedOut(); if (Api.onSignedOut) Api.onSignedOut(); }
+      if (token && S.accessToken) {
+        signedOut();
+        Api.reason = err.code === 'ACCOUNT_BLOCKED' ? 'This account is blocked. Please contact support.' : 'You were signed out. Please sign in again.';
+        if (Api.onSignedOut) Api.onSignedOut(Api.reason);
+      }
       cb(err);
     }
     send(method, path, body, function (err, d) {
       if (!err) return cb(null, d);
       if (token && err.status === 401 && err.code === 'TOKEN_EXPIRED') {
         refresh(function (e2) {
-          if (e2) return e2.code === 'NETWORK_ERROR' ? cb(e2) : dead(e2);
+          if (e2) return e2.status === 0 || e2.status === 429 || e2.status >= 500 ? cb(e2) : dead(e2);
           send(method, path, body, cb);
         });
         return;
       }
       if (token && err.status === 401 && DEAD.indexOf(err.code) >= 0) return dead(err);
+      if (token && err.code === 'ACCOUNT_BLOCKED') return dead(err);
       if (err.code === 'PROFILE_LOCKED' && Api.onLocked && path.indexOf('/profiles') !== 0) Api.onLocked();
       cb(err);
     });
@@ -180,6 +188,7 @@
     S.refreshToken = t.refreshToken;
     S.user = t.user || d.user || null;
     S.profile = null;
+    Api.reason = null;
     store();
     if (S.user) return on({ approved: true });
     get('/me', function (err, u) { if (!err) { S.user = u; store(); } on({ approved: true }); });
@@ -254,6 +263,7 @@
     get(path + '/play', function (err, d) {
       if (err) return cb(err);
       var s = d.stream || d;
+      var next = d.nextEpisode, marks = d.markers || {};
       var at = d.resume ? d.resume.positionSeconds : d.resumePositionSeconds;
       cb(null, {
         title: t.title + (ep ? ' · ' + ep.label : ''),
@@ -263,7 +273,15 @@
         episodeId: ep ? ep.id : null,
         sessionId: d.sessionId || (d.session && d.session.id) || s.sessionId || null,
         subtitles: (d.subtitles || s.subtitles || []).filter(function (x) { return x.url; }),
-        reload: function (again) { play(t, ep, again); }
+        reload: function (again) { play(t, ep, again); },
+        ref: t,
+        episode: ep || null,
+        beatSeconds: d.heartbeatIntervalSeconds || 60,
+        introStart: marks.introStartSeconds || 0,
+        introEnd: marks.introEndSeconds || 0,
+        creditsStart: marks.creditsStartSeconds || 0,
+        nextEpisode: next ? { id: next.id, label: epLabel(next.seasonNumber, next.episodeNumber) } : null,
+        next: next ? function (cb2) { play(t, { id: next.id, label: epLabel(next.seasonNumber, next.episodeNumber) }, cb2); } : null
       });
     });
   }
@@ -279,7 +297,8 @@
     request('PUT', '/me/progress', body, cb || nothing);
   }
   function sessionPath(src) { return '/playback/sessions/' + encodeURIComponent(src.sessionId); }
-  function heartbeat(src) { if (src.sessionId) request('POST', sessionPath(src) + '/heartbeat', null, nothing); }
+  /* 410 SESSION_ENDED reaches [cb]: play again. */
+  function heartbeat(src, cb) { if (src.sessionId) request('POST', sessionPath(src) + '/heartbeat', null, cb || nothing); }
   function endSession(src) { if (src && src.sessionId) request('DELETE', sessionPath(src), null, nothing); }
 
   /* A WebVTT file → cb([{ from, to, text }]). Drawn by player.js: old TV browsers are
@@ -368,7 +387,7 @@
           var ids = (r.items || []).map(function (c) { return fromCard(c).id; });
           if (!ids.length) return;
           if (r.type === 'hero_banner') hero = hero.concat(ids);
-          else rails.push({ id: r.id, title: r.title || '', style: railStyle(r), items: ids });
+          else rails.push({ id: r.id, title: r.title || '', subtitle: r.subtitle || '', style: railStyle(r), items: ids });
         });
         if (!hero.length && rails.length) hero = rails[0].items.slice(0, 5);
         apply(hero, rails);
@@ -391,6 +410,12 @@
       fromCard(d);
       t.synopsis = d.synopsis || d.shortSynopsis || '';
       t.genres = (d.genres || []).map(function (g) { return g.name; });
+      t.categories = d.categories || [];
+      t.people = (d.cast || []).concat(d.crew || []).filter(function (c, i, all) {
+        return c.personId && all.map(function (x) { return x.personId; }).indexOf(c.personId) === i;
+      });
+      t.score = d.rating || null;
+      t.myReview = (d.viewer && d.viewer.myReview) || null;
       t.starring = (d.cast || []).map(function (c) { return c.name; });
       var directors = (d.crew || []).filter(function (c) { return c.role === 'director'; }).map(function (c) { return c.name; });
       t.director = directors.length ? directors.join(', ') : null;
@@ -448,8 +473,98 @@
     });
   }
 
+  /* ---- app status, help, notifications, ratings, browse (APP_API.md) ---- */
+
+  function seg(s) { return encodeURIComponent(s); }
+  function config(cb) {
+    get('/app/config' + qs({ platform: platform(), version: VERSION }), function (err, d) {
+      if (!err) Api.settings = d || {};
+      cb(err, Api.settings);
+    });
+  }
+  function report(titleId, episodeId, reason, cb) {
+    var body = { titleId: titleId, reason: reason };
+    if (episodeId) body.episodeId = episodeId;
+    request('POST', '/reports', body, cb);
+  }
+  function inbox(page, cb) {
+    get('/me/notifications' + qs({ page: page, limit: 20 }), function (err, d) {
+      if (!err) Api.unread = d.unread || 0;
+      cb(err, d);
+    });
+  }
+  function markRead(id) {
+    Api.unread = Math.max(0, Api.unread - 1);
+    request('POST', '/me/notifications/' + seg(id) + '/read', null, nothing);
+  }
+  function readAll(cb) { request('POST', '/me/notifications/read-all', null, function (err) { if (!err) Api.unread = 0; cb(err); }); }
+  /* [stars] 1–5, 0 removes. The text of a review written on the phone is sent along, so it stays. */
+  function rate(t, stars, cb) {
+    var body = stars ? { rating: stars } : null;
+    if (body && t.myReview && t.myReview.body) body.body = t.myReview.body;
+    request(stars ? 'PUT' : 'DELETE', '/titles/' + seg(t.id) + '/review', body, function (err, d) {
+      if (!err) { t.myReview = stars ? d.review || body : null; t.score = d.summary || t.score; }
+      cb(err);
+    });
+  }
+  /* cb(err, { titles, more }) */
+  function browse(q, cb) {
+    get('/browse' + qs(q), function (err, d) {
+      if (err) return cb(err);
+      cb(null, { titles: (d.items || []).map(fromCard), more: (d.page || q.page) * (d.limit || q.limit) < (d.total || 0) });
+    });
+  }
+  /* cb([{ name, filter }]): categories, then genres. */
+  function menus(cb) {
+    var out = [[], []], left = 2;
+    function part(i, key) {
+      return function (err, d) {
+        out[i] = (err ? [] : d || []).map(function (x) { var f = {}; f[key] = x.slug; return { name: x.name, filter: f }; });
+        if (!--left) cb(out[0].concat(out[1]));
+      };
+    }
+    get('/categories', part(0, 'category'));
+    get('/genres', part(1, 'genre'));
+  }
+  /* cb(err, { name, photoUrl, bio, titles }). When the answer has no titles, a search for the name finds them. */
+  function person(id, name, cb) {
+    get('/people/' + seg(id), function (err, d) {
+      if (err) return cb(err);
+      var p = d.items ? d.items.filter(function (x) { return x.id === id; })[0] || d.items[0] || {} : d.person || d;
+      var list = d.titles || p.titles;
+      var out = { name: p.name || name, photoUrl: p.photoUrl, bio: p.bio, titles: [] };
+      if (list) {
+        out.titles = list.map(function (c) { return fromCard(c.title && c.title.id ? c.title : c); });
+        return cb(null, out);
+      }
+      search(out.name, function (e2, found) { out.titles = found || []; cb(null, out); });
+    });
+  }
+  /* A title by id or slug (notification links): cb(err, t). */
+  function resolve(idOrSlug, cb) {
+    get('/titles/' + seg(idOrSlug), function (err, d) { cb(err, err ? null : fromCard(d)); });
+  }
+
   var Api = window.Api = {
     live: false,
+    version: VERSION,
+    settings: null, // the last /app/config
+    unread: 0,
+    reason: null, // why the sign-in ended, shown with the next code
+    onMaintenance: null,
+    config: config,
+    faqs: function (cb) { get('/faqs', cb); },
+    page: function (slug, cb) { get('/pages/' + seg(slug), cb); },
+    report: report,
+    inbox: inbox,
+    markRead: markRead,
+    readAll: readAll,
+    rate: rate,
+    release: function (id, cb) { request('DELETE', '/playback/devices/' + seg(id), null, cb); },
+    browse: browse,
+    menus: menus,
+    person: person,
+    resolve: resolve,
     plan: null, // the last entitlements
     onSignedOut: null,
     onLocked: null,

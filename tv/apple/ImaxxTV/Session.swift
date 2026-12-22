@@ -39,6 +39,11 @@ final class TVSession: ObservableObject {
     /// The open paywall, and the one whose title plays once it has closed.
     @Published var paywall: Paywall?
     var unlocked: Paywall?
+    /// "Too many screens", and the one whose title plays once a device was stopped.
+    @Published var screenLimit: ScreenLimit?
+    var freed: ScreenLimit?
+    /// Why the sign-in ended; shown next to the new code.
+    @Published private(set) var expiredReason: String?
 
     private var saved: Saved? { didSet { Keychain.write(saved) } }
     private var refreshing: Task<Bool, Error>?
@@ -102,7 +107,7 @@ final class TVSession: ObservableObject {
 
     func startCode() async throws -> DeviceCode {
         try await CatalogueAPI.send("POST", "/auth/device/code", body: ["device": [
-            "deviceId": Keychain.deviceId, "platform": "tvos", "deviceName": "Apple TV", "appVersion": "1.0.0",
+            "deviceId": Keychain.deviceId, "platform": "tvos", "deviceName": "Apple TV", "appVersion": AppStatus.version,
         ]], auth: false, as: DeviceCode.self)
     }
 
@@ -125,6 +130,7 @@ final class TVSession: ObservableObject {
                 saved = login
                 if login.user == nil { saved?.user = try? await CatalogueAPI.get("/me", as: User.self) }
                 profile = nil
+                expiredReason = nil
                 stage = .choosingProfile
                 return true
             } catch let e as APIError {
@@ -177,6 +183,12 @@ final class TVSession: ObservableObject {
         p?.retry()
     }
 
+    func screenLimitClosed() {
+        let l = freed
+        freed = nil
+        l?.retry()
+    }
+
     // MARK: Called by CatalogueAPI
 
     /// `401 TOKEN_EXPIRED`: one refresh shared by every waiting call (refresh tokens are single-use).
@@ -191,16 +203,19 @@ final class TVSession: ObservableObject {
                 saved?.accessToken = t.accessToken
                 if let r = t.refreshToken { saved?.refreshToken = r }
                 return true
-            } catch let e as APIError where e.status != 0 { return false }
+            } catch let e as APIError where e.status == 429 || e.status >= 500 || e.status == 0 {
+                throw e // the server is busy or down: still signed in
+            } catch is APIError { return false }
         }
         refreshing = task
         defer { refreshing = nil }
         return try await task.value
     }
 
-    func expire() {
+    func expire(_ reason: String = "You were signed out. Please sign in again.") {
         guard isSignedIn else { return }
-        notice = "You were signed out. Please sign in again."
+        expiredReason = reason
+        notice = reason
         clear()
     }
 
@@ -208,6 +223,7 @@ final class TVSession: ObservableObject {
     func locked() {
         guard stage == .watching else { return }
         paywall = nil
+        screenLimit = nil
         notice = "This profile is locked. Enter its PIN again."
         profile = nil
         stage = .choosingProfile
@@ -219,6 +235,8 @@ final class TVSession: ObservableObject {
         profiles = []
         plan = nil
         paywall = nil
+        screenLimit = nil
+        Inbox.shared.clear()
         tab = .home
         stage = .signedOut
     }

@@ -18,17 +18,16 @@ class SplashOverlay extends StatefulWidget {
 }
 
 class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2400),
-  )
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))
     ..addStatusListener((s) {
       if (s == AnimationStatus.completed) widget.onDone();
     })
     ..forward();
 
-  Animation<double> _phase(double a, double b, [Curve curve = Curves.easeOutCubic]) =>
-      CurvedAnimation(parent: _c, curve: Interval(a, b, curve: curve));
+  Animation<double> _phase(double a, double b, [Curve curve = Curves.easeOutCubic]) => CurvedAnimation(
+    parent: _c,
+    curve: Interval(a, b, curve: curve),
+  );
 
   late final _fadeIn = _phase(0.0, 0.24, Curves.easeOut);
   late final _settle = _phase(0.0, 0.42, Curves.easeOutCubic);
@@ -75,11 +74,7 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
             shaderCallback: (bounds) => LinearGradient(
               begin: Alignment(sweepX - 0.35, -0.4),
               end: Alignment(sweepX + 0.35, 0.4),
-              colors: const [
-                Colors.transparent,
-                Color(0x66FFF8DF),
-                Colors.transparent,
-              ],
+              colors: const [Colors.transparent, Color(0x66FFF8DF), Colors.transparent],
               stops: const [0.0, 0.5, 1.0],
             ).createShader(bounds),
             child: logo,
@@ -111,10 +106,7 @@ class _SplashOverlayState extends State<SplashOverlay> with SingleTickerProvider
                   ),
                 Opacity(
                   opacity: logoOpacity,
-                  child: Transform.scale(
-                    scale: scale,
-                    child: logo,
-                  ),
+                  child: Transform.scale(scale: scale, child: logo),
                 ),
               ],
             ),

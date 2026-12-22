@@ -4,8 +4,10 @@ import '../../core/api/api_client.dart';
 import '../../core/auth/session.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
+import '../help/page_screen.dart';
 import 'auth_widgets.dart';
 import 'forgot_password_screen.dart';
+import 'google_button.dart';
 import 'sign_in_screen.dart';
 
 /// Create an account with a password. Email, phone, or both.
@@ -148,12 +150,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 SmoothRoute(SignInCodeScreen(signUp: true, prefill: isEmail(_email.text) ? _email.text.trim() : null)),
               ),
             ),
-            const SizedBox(height: 20),
-            Text(
-              'By creating an account you agree to the IMAXX TV Terms of Use and Privacy Policy.',
-              style: AppText.caption.copyWith(color: AppColors.textDim),
-              textAlign: TextAlign.center,
+            GoogleButton(
+              onError: (e) => setState(() {
+                _error = e == null ? null : googleError(e);
+                _errorCode = e is ApiException ? e.code : null;
+              }),
             ),
+            const SizedBox(height: 20),
+            const LegalLine(lead: 'By creating an account you agree to the'),
           ],
         ),
       ),

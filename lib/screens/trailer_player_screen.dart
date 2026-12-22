@@ -10,8 +10,11 @@ import '../core/player/playback_controller.dart';
 import '../data/mock_data.dart';
 import '../theme/app_theme.dart';
 import '../widgets/clip_gestures.dart';
+import 'auth/auth_widgets.dart' show friendlyError;
 import 'bites/bites_player_screen.dart';
+import 'help/report_sheet.dart';
 import 'payments/paywall_sheet.dart';
+import 'screen_limit_sheet.dart';
 
 void _notice(BuildContext context, String text) => ScaffoldMessenger.maybeOf(context)
   ?..hideCurrentSnackBar()
@@ -56,6 +59,9 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
   Timer? _hide;
   bool _wasPlaying = false;
 
+  /// The problem already shown, so its sheet opens once.
+  ApiException? _shown;
+
   @override
   void initState() {
     super.initState();
@@ -71,7 +77,34 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
     // Bring the controls back when the video ends.
     if (_wasPlaying && !playing && _p.atEnd) _chrome = true;
     _wasPlaying = playing;
+    final problem = _p.problem;
+    if (problem == null) {
+      _shown = null;
+    } else if (!identical(problem, _shown)) {
+      _shown = problem;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _solve(problem));
+    }
     if (mounted) setState(() {});
+  }
+
+  /// Another device took the last screen, or access ended, while this was playing.
+  Future<void> _solve(ApiException problem) async {
+    if (!mounted) return;
+    if (await solvePlayProblem(context, widget.media, problem) && mounted) _p.retry();
+  }
+
+  void _playNext() => _p.playNext();
+
+  void _skipIntro() => _poke(_p.skipIntro);
+
+  void _report() {
+    _v.pause();
+    showReportSheet(
+      context,
+      titleId: _p.source.progress?.titleId ?? widget.media.id,
+      episodeId: _p.source.progress?.episodeId,
+      name: _p.source.label,
+    );
   }
 
   void _scheduleHide() {
@@ -168,7 +201,27 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
           children: [
             Center(
               child: _p.error != null
-                  ? Text(_p.error!, style: AppText.body)
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _p.problem == null ? _p.error! : friendlyError(_p.problem!),
+                          style: AppText.body,
+                          textAlign: TextAlign.center,
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Back')),
+                            if (_p.source.reload != null)
+                              TextButton(
+                                onPressed: _p.problem == null ? _p.retry : () => _solve(_p.problem!),
+                                child: const Text('Try again'),
+                              ),
+                          ],
+                        ),
+                      ],
+                    )
                   : v.isInitialized
                   ? AspectRatio(aspectRatio: v.aspectRatio, child: VideoPlayer(_v))
                   : const CircularProgressIndicator(color: AppColors.gold),
@@ -197,13 +250,31 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
             AnimatedOpacity(
               opacity: _chrome ? 1 : 0,
               duration: const Duration(milliseconds: 200),
-              child: IgnorePointer(ignoring: !_chrome, child: _controls(v)),
+              child: IgnorePointer(ignoring: !_chrome || _p.error != null, child: _controls(v)),
             ),
+            if (_p.error == null && (_p.canSkipIntro || _p.canPlayNext))
+              Positioned(
+                right: 32,
+                bottom: _chrome ? 76 : 32,
+                child: _p.canSkipIntro
+                    ? _pill('Skip intro', Icons.fast_forward_rounded, _skipIntro)
+                    : _pill('Next: ${_p.source.nextLabel ?? 'episode'}', Icons.skip_next_rounded, _playNext),
+              ),
           ],
         ),
       ),
     );
   }
+
+  Widget _pill(String label, IconData icon, VoidCallback onTap) => FilledButton.icon(
+    style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
+    onPressed: onTap,
+    icon: Icon(icon, size: 20),
+    label: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 260),
+      child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+    ),
+  );
 
   Widget _controls(VideoPlayerValue v) {
     return DecoratedBox(
@@ -222,7 +293,7 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
               children: [
                 IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
                 Expanded(
-                  child: Text(widget.source.label, style: AppText.h2, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  child: Text(_p.source.label, style: AppText.h2, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
                 if (_p.hasTrackOptions)
                   IconButton(
@@ -230,6 +301,10 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
                     icon: const Icon(Icons.subtitles_outlined),
                     onPressed: _pickTracks,
                   ),
+                if (_p.source.next != null)
+                  IconButton(tooltip: 'Next episode', icon: const Icon(Icons.skip_next_rounded), onPressed: _playNext),
+                if (!_p.source.isTrailer && _p.source.localId == null)
+                  IconButton(tooltip: 'Report a problem', icon: const Icon(Icons.flag_outlined), onPressed: _report),
                 TextButton(
                   onPressed: () => _poke(_cycleSpeed),
                   child: Text('${_speed}x', style: AppText.bodyStrong),
@@ -286,6 +361,15 @@ class _TrailerPlayerScreenState extends State<TrailerPlayerScreen> {
   }
 }
 
+/// Why a video can't play: too many screens → stop one; no access → the paywall; anything
+/// else is a message. True when it can be tried again.
+Future<bool> solvePlayProblem(BuildContext context, Media m, ApiException e) async {
+  if (e.code == 'SCREEN_LIMIT_REACHED') return showScreenLimit(context, e);
+  if (e.status == 402) return showPaywall(context, m, e);
+  _notice(context, friendlyError(e));
+  return false;
+}
+
 /// What every "Play" does. API titles: the main video from the resume point (a title the
 /// account can't watch opens the paywall, and plays once it is unlocked). Bundled titles:
 /// the trailer if bundled, else its Shorts in the IMAXX MINI player, else a notice.
@@ -296,9 +380,7 @@ Future<void> playTitle(BuildContext context, Media m, {Episode? episode}) async 
     src = await catalogue.play(m, episode: episode);
   } on ApiException catch (e) {
     if (!context.mounted) return;
-    if (e.status != 402) return _notice(context, e.message);
-    final unlocked = await showPaywall(context, m, e);
-    if (unlocked && context.mounted) await playTitle(context, m, episode: episode);
+    if (await solvePlayProblem(context, m, e) && context.mounted) await playTitle(context, m, episode: episode);
     return;
   }
   if (!context.mounted) return catalogue.discard(src);

@@ -45,6 +45,7 @@ struct RailView: View {
     let title: String
     let items: [Title]
     var style = "poster"
+    var subtitle: String?
     var focused: FocusState<String?>.Binding? = nil
     let onOpen: (Title) -> Void
 
@@ -63,6 +64,9 @@ struct RailView: View {
                     .font(.system(size: 30, weight: .bold))
                     .foregroundStyle(Theme.text)
                     .padding(.leading, Theme.safeX)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: 22)).foregroundStyle(Theme.muted).padding(.leading, Theme.safeX)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .bottom, spacing: Theme.gap) {
                         ForEach(Array(items.enumerated()), id: \.offset) { i, t in

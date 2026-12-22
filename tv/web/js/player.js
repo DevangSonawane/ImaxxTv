@@ -1,11 +1,12 @@
-/* Full-screen player. OK / Play-Pause toggles, ← → seek 10 s, ↓ audio & subtitles, Back closes.
+/* Full-screen player. OK / Play-Pause toggles (OK = "Skip intro" / "Next episode" while one shows),
+   ← → seek 10 s, ↓ audio, subtitles, next episode and "Report a problem", Back closes.
    Plays bundled MP4s or a source from Api.play / Api.trailer (signed HLS): Tizen and webOS
    <video> play HLS natively. Main videos report progress (15 s) and keep their playback
    session alive (60 s). No DRM at launch (docs/platform-parity.md §4). */
 (function () {
   'use strict';
 
-  var el, video, chrome, fill, timeLeft, timeRight, state, caption, panel, message, hideTimer, beatTimer;
+  var el, video, chrome, fill, timeLeft, timeRight, state, caption, panel, message, offer, hideTimer, beatTimer;
   var source = null, cues = [], subtitle = null, options = [], cursor = 0, applied = false;
   var savedAt = 0, reloadedAt = 0, startAt = 0, onClosed = null;
 
@@ -26,8 +27,8 @@
       '<div class="chrome"><div class="ptitle"></div>' +
       '<div class="bar"><span class="state">❚❚</span><span class="t0">00:00</span>' +
       '<div class="track"><i></i></div><span class="t1">00:00</span></div>' +
-      '<div class="hint">OK&nbsp; play / pause &nbsp;&nbsp;&nbsp; ◀ ▶&nbsp; 10 s &nbsp;&nbsp;&nbsp; ▼&nbsp; audio &amp; subtitles &nbsp;&nbsp;&nbsp; BACK&nbsp; exit</div></div>' +
-      '<div class="tracks"></div>';
+      '<div class="hint">OK&nbsp; play / pause &nbsp;&nbsp;&nbsp; ◀ ▶&nbsp; 10 s &nbsp;&nbsp;&nbsp; ▼&nbsp; audio, subtitles &amp; more &nbsp;&nbsp;&nbsp; BACK&nbsp; exit</div></div>' +
+      '<div class="offer"></div><div class="tracks"></div>';
     document.getElementById('stage').appendChild(el);
     video = el.querySelector('video');
     chrome = el.querySelector('.chrome');
@@ -38,6 +39,7 @@
     caption = el.querySelector('.caption-line');
     panel = el.querySelector('.tracks');
     message = el.querySelector('.message');
+    offer = el.querySelector('.offer');
     video.addEventListener('loadedmetadata', function () {
       if (startAt > 0 && startAt < (video.duration || Infinity)) video.currentTime = startAt;
       startAt = 0;
@@ -49,7 +51,7 @@
     });
     video.addEventListener('play', update);
     video.addEventListener('pause', function () { update(); showChrome(); save(); });
-    video.addEventListener('ended', showChrome);
+    video.addEventListener('ended', function () { if (source && source.next && prefs.autoplay !== false) playNext(); else showChrome(); });
     video.addEventListener('error', failed);
   }
 
@@ -67,7 +69,45 @@
     state.textContent = video.paused ? '▶' : '❚❚';
     var t = video.currentTime, text = '';
     for (var i = 0; i < cues.length; i++) if (t >= cues[i].from && t < cues[i].to) text = cues[i].text;
+    var what = offered();
+    offer.textContent = what === 'intro' ? 'OK  Skip intro' : what === 'next' ? 'OK  Next: ' + source.nextEpisode.label : '';
+    offer.style.display = what ? 'block' : 'none';
     caption.innerHTML = text ? '<span>' + esc(text).replace(/\n/g, '<br>') + '</span>' : '';
+  }
+
+  /* What OK does besides play / pause: 'intro' between the intro markers; 'next' in the credits,
+     or in the last 20 s when the title has no credits marker. */
+  function offered() {
+    if (!source || !video.duration) return null;
+    var t = video.currentTime, d = video.duration;
+    if (source.introEnd && t >= source.introStart && t < source.introEnd - 1) return 'intro';
+    if (!source.next) return null;
+    return video.ended || (source.creditsStart ? t >= source.creditsStart : d > 120 && d - t <= 20) ? 'next' : null;
+  }
+
+  function playNext() {
+    var old = source;
+    if (!old || !old.next || old.leaving) return;
+    old.leaving = true;
+    save();
+    video.pause();
+    Api.endSession(old);
+    old.sessionId = null;
+    old.next(function (err, src) {
+      if (source !== old) { Api.endSession(src); return; } // closed meanwhile
+      old.leaving = false;
+      if (err || !src) { stuck(err, old.nextEpisode); return; }
+      applied = false;
+      setSubtitle(null);
+      attach(src);
+      showChrome();
+    });
+  }
+
+  /* The API refused: too many screens and no access open their page, the rest is a message. */
+  function stuck(err, episode) {
+    if (err && Player.onProblem && (err.status === 402 || err.code === 'SCREEN_LIMIT_REACHED')) { Player.onProblem(err, source.ref, episode); return; }
+    message.textContent = (err ? err.message : 'This video could not be played.') + ' Press OK to try again.';
   }
 
   function showChrome() {
@@ -98,8 +138,18 @@
     savedAt = now();
     video.src = t.src || ('media/' + t.trailer);
     clearInterval(beatTimer);
-    if (source && source.sessionId) beatTimer = setInterval(function () { Api.heartbeat(source); }, 60000);
+    if (source && source.sessionId) beatTimer = setInterval(beat, (source.beatSeconds || 60) * 1000);
     start();
+  }
+
+  /* 410 SESSION_ENDED (paused too long, or stopped from another device): play again. */
+  function beat() {
+    var src = source;
+    Api.heartbeat(src, function (err) {
+      if (!err || err.status !== 410 || source !== src || !src.sessionId) return;
+      src.sessionId = null;
+      renew();
+    });
   }
 
   /* Signed links expire (403 STREAM_LINK_EXPIRED) and <video> doesn't say why it failed:
@@ -107,14 +157,18 @@
   function failed() {
     if (!video.getAttribute('src')) return;
     var old = source;
-    if (!old || !old.reload || now() - reloadedAt < 60000) { message.textContent = 'This video could not be played.'; return; }
+    if (!old || !old.reload || now() - reloadedAt < 60000) { stuck(null); return; }
+    renew();
+  }
+  function renew() {
+    var old = source;
     reloadedAt = now();
     var at = video.currentTime || startAt;
     Api.endSession(old);
     old.sessionId = null;
     old.reload(function (err, next) {
       if (source !== old) { Api.endSession(next); return; } // closed meanwhile
-      if (err || !next) { message.textContent = err ? err.message : 'This video could not be played.'; return; }
+      if (err || !next) { video.pause(); stuck(err, old.episode); return; }
       next.startAt = at;
       attach(next);
     });
@@ -134,6 +188,9 @@
     var codes = [null], i;
     for (i = 0; i < LANGS.length; i++) codes.push(LANGS[i][0]);
     prefs[key] = codes[(codes.indexOf(prefs[key] || null) + 1) % codes.length];
+    savePrefs();
+  }
+  function savePrefs() {
     try { window.localStorage.setItem('imaxx.settings', JSON.stringify(prefs)); } catch (e) { /* kept in memory */ }
   }
   function langName(code, none) {
@@ -144,7 +201,9 @@
     audio: function () { return langName(prefs.audio, 'Original'); },
     subtitles: function () { return langName(prefs.subtitles, 'Off'); },
     nextAudio: function () { cycle('audio'); },
-    nextSubtitles: function () { cycle('subtitles'); }
+    nextSubtitles: function () { cycle('subtitles'); },
+    autoplay: function () { return prefs.autoplay !== false; },
+    toggleAutoplay: function () { prefs.autoplay = prefs.autoplay === false; savePrefs(); }
   };
   function applyPrefs() {
     var subs = (source && source.subtitles) || [], audio = video.audioTracks || [], i, k;
@@ -169,6 +228,11 @@
     subs.forEach(function (s) {
       options.push({ group: 'Subtitles', label: s.label || s.languageCode, on: subtitle === s.url, pick: function () { setSubtitle(s.url); } });
     });
+    if (source && source.next) options.push({ group: 'More', label: 'Next episode', pick: playNext });
+    if (source && source.titleId) options.push({ group: 'More', label: 'Report a problem', pick: function () {
+      video.pause();
+      Sheets.report(source.titleId, source.episodeId, source.title);
+    } });
     if (!options.length) return false;
     cursor = 0;
     options.forEach(function (o, n) { if (o.on && o.group === options[0].group) cursor = n; });
@@ -193,6 +257,7 @@
   }
 
   window.Player = {
+    onProblem: null, // app.js: (err, title, episode)
     isOpen: function () { return !!el && el.classList.contains('open'); },
     /* [closed] runs after the player closed and the last position is saved. */
     open: function (t, closed) {
@@ -222,11 +287,19 @@
     key: function (name) {
       if (panel.classList.contains('open')) {
         if (name === 'up' || name === 'down') { cursor = Math.max(0, Math.min(options.length - 1, cursor + (name === 'up' ? -1 : 1))); drawTracks(); }
-        else if (name === 'ok') { options[cursor].pick(); closeTracks(); }
+        else if (name === 'ok') { closeTracks(); options[cursor].pick(); }
         else if (name === 'back' || name === 'left') closeTracks();
         return true;
       }
-      if (name === 'ok' || name === 'playPause') toggle();
+      if (name === 'ok') {
+        var what = offered();
+        if (message.textContent && source && source.reload) renew();
+        else if (what === 'intro') { video.currentTime = source.introEnd; save(); }
+        else if (what === 'next') playNext();
+        else toggle();
+      }
+      else if (name === 'playPause') toggle();
+      else if (name === 'next') playNext();
       else if (name === 'play') { start(); showChrome(); }
       else if (name === 'pause') { video.pause(); showChrome(); }
       else if (name === 'left' || name === 'rewind') seek(-10);

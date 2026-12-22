@@ -48,6 +48,10 @@ class PlaybackSettings extends ChangeNotifier {
 
   static const original = 'original';
   static const _kAudio = 'settings.audioLanguage', _kSubs = 'settings.subtitleLanguage', _kDolby = 'settings.dolby';
+  static const _kAutoplay = 'settings.autoplayNext', _kQuality = 'settings.downloadQuality';
+
+  /// `quality` of `POST /me/downloads`.
+  static const downloadQualities = ['1080p', '720p', '480p'];
 
   /// A language code, or [original] (the title's own audio).
   String audioLanguage = original;
@@ -57,6 +61,12 @@ class PlaybackSettings extends ChangeNotifier {
 
   /// Prefer Dolby / surround tracks when the title and this device have them; off = always stereo.
   bool dolby = true;
+
+  /// Start the next episode by itself when one ends.
+  bool autoplayNext = true;
+
+  /// One of [downloadQualities], or null for the best the plan allows.
+  String? downloadQuality;
 
   AudioCapabilities capabilities = AudioCapabilities.none;
 
@@ -70,6 +80,8 @@ class PlaybackSettings extends ChangeNotifier {
       audioLanguage = await _s.read(key: _kAudio) ?? original;
       subtitleLanguage = await _s.read(key: _kSubs);
       dolby = (await _s.read(key: _kDolby)) != 'off';
+      downloadQuality = await _s.read(key: _kQuality);
+      autoplayNext = (await _s.read(key: _kAutoplay)) != 'off';
     } catch (_) {
       // No keystore (tests, some emulators): the defaults stay.
     }
@@ -79,6 +91,10 @@ class PlaybackSettings extends ChangeNotifier {
   Future<void> setAudioLanguage(String code) => _save(() => audioLanguage = code, _kAudio, code);
   Future<void> setSubtitleLanguage(String? code) => _save(() => subtitleLanguage = code, _kSubs, code);
   Future<void> setDolby(bool on) => _save(() => dolby = on, _kDolby, on ? 'auto' : 'off');
+
+  Future<void> setAutoplayNext(bool on) => _save(() => autoplayNext = on, _kAutoplay, on ? 'on' : 'off');
+
+  Future<void> setDownloadQuality(String? q) => _save(() => downloadQuality = q, _kQuality, q);
 
   Future<void> _save(VoidCallback change, String key, String? value) async {
     change();
@@ -102,7 +118,9 @@ class PlaybackSettings extends ChangeNotifier {
   static VideoAudioTrack? chooseAudio(List<VideoAudioTrack> tracks, {String? language, required bool dolby}) {
     if (tracks.length < 2) return null;
     final current = tracks.where((t) => t.isSelected).firstOrNull ?? tracks.first;
-    var pool = language == null ? const <VideoAudioTrack>[] : tracks.where((t) => sameLanguage(t.language, language)).toList();
+    var pool = language == null
+        ? const <VideoAudioTrack>[]
+        : tracks.where((t) => sameLanguage(t.language, language)).toList();
     // Original audio, or that language isn't offered: stay in the current track's language.
     if (pool.isEmpty) pool = tracks.where((t) => sameLanguage(t.language, current.language)).toList();
     if (pool.isEmpty) pool = [current];

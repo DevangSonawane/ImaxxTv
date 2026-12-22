@@ -15,6 +15,10 @@ func openPlayer(
         TVSession.shared.paywall = Paywall(title: title.title, error: e) {
             Task { await openPlayer(get, title: title, playing: playing, notice: notice) }
         }
+    } catch let e as APIError where e.code == "SCREEN_LIMIT_REACHED" {
+        TVSession.shared.screenLimit = ScreenLimit(devices: e.devices ?? []) {
+            Task { await openPlayer(get, title: title, playing: playing, notice: notice) }
+        }
     } catch { notice.wrappedValue = error.localizedDescription }
 }
 
@@ -27,7 +31,8 @@ struct HomeView: View {
     @State private var featured: Title
     @State private var playing: PlayItem?
     @State private var notice: String?
-    @State private var path: [Title] = []
+    @State private var path: [Page] = []
+    @State private var menus: [(name: String, filter: [String: String])] = []
     @FocusState private var focusedCard: String?
 
     init() {
@@ -43,13 +48,14 @@ struct HomeView: View {
                 Backdrop(title: featured)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 30) {
-                        HeroInfo(title: featured, onPlay: { play(featured) }, onMore: { path.append(featured) })
+                        HeroInfo(title: featured, onPlay: { play(featured) }, onMore: { path.append(.title(featured)) })
                             .frame(height: 520, alignment: .bottomLeading)
                         ForEach(catalog.rails) { rail in
                             RailView(
                                 title: rail.title, items: catalog.items(rail), style: rail.style,
-                                focused: $focusedCard, onOpen: { path.append($0) })
+                                subtitle: rail.subtitle, focused: $focusedCard, onOpen: { path.append(.title($0)) })
                         }
+                        LinkRow(title: "Browse", links: menus.map { ($0.name, .browse($0.name, $0.filter)) }) { path.append($0) }
                     }
                     .padding(.bottom, 80)
                 }
@@ -59,13 +65,14 @@ struct HomeView: View {
                     withAnimation(.easeOut(duration: 0.3)) { featured = t }
                 }
             }
-            .navigationDestination(for: Title.self) { DetailsView(title: $0) { path.append($0) } }
+            .navigationDestination(for: Page.self) { PageView(page: $0) { path.append($0) } }
             .fullScreenCover(item: $playing) { PlayerView(item: $0) }
             .notice($notice)
             .task(id: "\(session.profile?.id ?? "")-\(store.watched)") {
                 // Swap in the API catalogue once it has published titles; reload per profile and after watching.
                 await store.loadHome()
                 if store.live, let first = catalog.title(catalog.hero.first ?? "") { featured = first }
+                if store.live, menus.isEmpty { menus = await store.menus() }
             }
         }
     }
@@ -131,8 +138,8 @@ struct HeroInfo: View {
 
 struct DetailsView: View {
     let title: Title
-    /// Opens another title (pushes onto the caller's NavigationStack).
-    var onOpen: (Title) -> Void = { _ in }
+    /// Opens another page (pushes onto the caller's NavigationStack).
+    var open: (Page) -> Void = { _ in }
     @ObservedObject private var store = CatalogStore.shared
     @State private var detail: Title?
     @ObservedObject private var session = TVSession.shared
@@ -144,6 +151,8 @@ struct DetailsView: View {
     @State private var playing: PlayItem?
     @State private var notice: String?
     @State private var added = false
+    @State private var rating = false
+    @State private var reporting = false
 
     var body: some View {
         let t = detail ?? title
@@ -158,7 +167,7 @@ struct DetailsView: View {
                     Text([t.year > 0 ? String(t.year) : "", t.rating, t.duration, t.language].filter { !$0.isEmpty }
                         .joined(separator: "   "))
                         .font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.muted)
-                    Text(t.genres.joined(separator: " · ")).font(.system(size: 20)).foregroundStyle(Theme.muted)
+                    Text(([t.score?.label].compactMap { $0 } + t.genres).joined(separator: " · ")).font(.system(size: 20)).foregroundStyle(Theme.muted)
                     if t.comingSoon == true {
                         Text("Coming soon").font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.gold)
                     }
@@ -166,6 +175,7 @@ struct DetailsView: View {
                         Text(error).font(.system(size: 22, weight: .semibold)).foregroundStyle(.red)
                     }
                     Text(t.synopsis).font(.system(size: 24)).foregroundStyle(Theme.muted).lineLimit(5)
+                        .frame(maxWidth: 900, alignment: .leading)
                     Text([t.starring.isEmpty ? nil : "Starring: \(t.starring.joined(separator: ", "))",
                           t.director.map { "Director: \($0)" }].compactMap { $0 }.joined(separator: "\n"))
                         .font(.system(size: 20)).foregroundStyle(Theme.muted).lineLimit(3)
@@ -179,10 +189,15 @@ struct DetailsView: View {
                         GoldButton(label: added ? "In My List" : "My List", systemImage: added ? "checkmark" : "plus") {
                             toggleList(t)
                         }
+                        if t.fromApi {
+                            GoldButton(label: t.myReview.map { "Rated \($0.rating)/5" } ?? "Rate",
+                                       systemImage: t.myReview == nil ? "star" : "star.fill") { signedIn { rating = true } }
+                            GoldButton(label: "Report", systemImage: "flag") { signedIn { reporting = true } }
+                        }
                     }
                     .padding(.top, 20)
                 }
-                .frame(width: 900, alignment: .leading)
+                .frame(width: 1500, alignment: .leading)
                 .padding(.leading, Theme.safeX)
                 .padding(.top, 40)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -203,12 +218,26 @@ struct DetailsView: View {
                     }
                     .padding(.top, seasons.count > 1 ? 20 : 80)
                 }
-                RailView(title: "More Like This", items: more, onOpen: onOpen)
+                LinkRow(title: "Cast & crew", links: (t.people ?? []).prefix(12).map { ($0.name, .person($0)) }, open: open)
+                    .padding(.top, 40)
+                LinkRow(title: "Categories", links: (t.categories ?? []).map { ($0.name, .browse($0.name, ["category": $0.slug])) }, open: open)
+                RailView(title: "More Like This", items: more) { open(.title($0)) }
                     .padding(.top, episodes.isEmpty ? 100 : 30)
             }
         }
         .fullScreenCover(item: $playing) { PlayerView(item: $0) }
         .notice($notice)
+        .confirmationDialog("Rate \(t.title)", isPresented: $rating, titleVisibility: .visible) {
+            ForEach((1...5).reversed(), id: \.self) { n in
+                Button(String(repeating: "★", count: n) + String(repeating: "☆", count: 5 - n)) { rate(t, n) }
+            }
+            if t.myReview != nil { Button("Remove my rating", role: .destructive) { rate(t, nil) } }
+        } message: { Text("To write a review, use the IMAXX app on your phone.") }
+        .confirmationDialog("Report a problem", isPresented: $reporting, titleVisibility: .visible) {
+            ForEach(ReportReason.allCases) { r in
+                Button(r.label) { Task { notice = await r.send(titleId: t.id) } }
+            }
+        }
         .task(id: store.watched) { await load() }
         .task {
             more = await store.similar(title)
@@ -221,6 +250,17 @@ struct DetailsView: View {
 
     private func playTrailer(_ t: Title) {
         Task { await openPlayer({ try await store.trailerItem(for: t) }, title: t, playing: $playing, notice: $notice) }
+    }
+
+    /// Rating and reporting need a profile.
+    private func signedIn(_ then: () -> Void) {
+        if session.profile != nil { then() } else { session.tab = .account }
+    }
+
+    private func rate(_ t: Title, _ stars: Int?) {
+        Task {
+            do { detail = try await store.rate(t, stars: stars) } catch { notice = error.localizedDescription }
+        }
     }
 
     private func toggleList(_ t: Title) {
@@ -291,7 +331,8 @@ struct EpisodeRail: View {
 
 /// Native tvOS player: remote play-pause, scrubbing, Menu/Back and the audio / subtitle menus
 /// (from the HLS manifest) work out of the box. The coordinator reports progress, keeps the
-/// playback session alive and gets a new link when the signed one expired. No DRM at launch.
+/// playback session alive, gets a new link when the signed one expired, offers "Skip intro" and
+/// "Next episode" (contextual actions) and has "Report a problem" in the transport bar. No DRM at launch.
 struct PlayerView: UIViewControllerRepresentable {
     let item: PlayItem
 
@@ -300,6 +341,7 @@ struct PlayerView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
         vc.player = context.coordinator.player
+        context.coordinator.controller = vc
         context.coordinator.start(context.coordinator.item, at: Double(item.startAt))
         return vc
     }
@@ -313,6 +355,11 @@ struct PlayerView: UIViewControllerRepresentable {
     @MainActor
     final class Coordinator {
         let player = AVPlayer()
+        weak var controller: AVPlayerViewController?
+        private var clock: Any?
+        private var ended: NSObjectProtocol?
+        private var offer = ""
+        private var busy = false
         private(set) var item: PlayItem
         private var timeObserver: Any?
         private var statusObserver: NSKeyValueObservation?
@@ -331,12 +378,127 @@ struct PlayerView: UIViewControllerRepresentable {
                 guard p.timeControlStatus == .paused else { return }
                 Task { @MainActor in self?.save() }
             }
-            beat = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.showOffer() }
+            }
+        }
+
+        /// As often as the server asks. `410 SESSION_ENDED`: play again from the same second.
+        private func startBeat() {
+            beat?.invalidate()
+            guard item.sessionId != nil else { return }
+            beat = Timer.scheduledTimer(withTimeInterval: item.beat, repeats: true) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, !self.closed else { return }
-                    await CatalogStore.shared.heartbeat(self.item)
+                    guard let self, !self.closed, !self.busy else { return }
+                    let old = self.item
+                    if await CatalogStore.shared.heartbeat(old) { return }
+                    guard self.item.id == old.id else { return }
+                    self.item.sessionId = nil
+                    await self.replay()
                 }
             }
+        }
+
+        // MARK: Skip intro, next episode, report
+
+        /// "Skip intro" between the intro markers; "Next" in the credits, or in the last 20 s without a marker.
+        private func showOffer() {
+            guard !closed, let p = position, p.of.isFinite, p.of > 0 else { return }
+            let m = item.markers
+            var show = ""
+            if let end = m?.introEndSeconds, p.at >= m?.introStartSeconds ?? 0, p.at < end - 1 { show = "intro" }
+            else if item.next != nil {
+                let credits = m?.creditsStartSeconds ?? 0
+                if credits > 0 ? p.at >= credits : p.of > 120 && p.of - p.at <= 20 { show = "next" }
+            }
+            guard show != offer else { return }
+            offer = show
+            switch show {
+            case "intro":
+                controller?.contextualActions = [UIAction(title: "Skip intro", image: UIImage(systemName: "forward.end")) { [weak self] _ in self?.skipIntro() }]
+            case "next":
+                controller?.contextualActions = [UIAction(title: "Next: \(item.next?.label ?? "")", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in self?.playNext() }]
+            default: controller?.contextualActions = []
+            }
+        }
+
+        private func skipIntro() {
+            guard let end = item.markers?.introEndSeconds else { return }
+            player.seek(to: CMTime(seconds: end, preferredTimescale: 600))
+        }
+
+        private func playNext() {
+            guard let t = item.title, let next = item.next, !busy, !closed else { return }
+            busy = true
+            save()
+            player.pause()
+            let old = item
+            Task {
+                await CatalogStore.shared.endSession(old)
+                await open(t, next, at: nil)
+                busy = false
+            }
+        }
+
+        private func fillMenu() {
+            guard let t = item.title else { return }
+            var menu = [UIAction(title: "Report a problem", image: UIImage(systemName: "flag")) { [weak self] _ in self?.report(t) }]
+            if item.next != nil {
+                menu.insert(UIAction(title: "Next episode", image: UIImage(systemName: "forward.end")) { [weak self] _ in self?.playNext() }, at: 0)
+            }
+            controller?.transportBarCustomMenuItems = menu
+        }
+
+        private func report(_ t: Title) {
+            player.pause()
+            let episode = item.episode?.id
+            ask("Report a problem", item.label, ReportReason.allCases.map { r in
+                (r.label, { [weak self] in self?.send(r, t.id, episode) })
+            })
+        }
+
+        private func send(_ r: ReportReason, _ titleId: String, _ episodeId: String?) {
+            Task {
+                let answer = await r.send(titleId: titleId, episodeId: episodeId)
+                ask(answer, nil, [])
+            }
+        }
+
+        private func stop(_ d: ActiveDevice, then again: @escaping @MainActor () -> Void) {
+            Task {
+                do {
+                    try await d.stop()
+                    again()
+                } catch { ask(error.localizedDescription, nil, []) }
+            }
+        }
+
+        private func ask(_ title: String, _ message: String?, _ choices: [(String, @MainActor () -> Void)]) {
+            guard !closed, let controller else { return }
+            let a = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            for (label, run) in choices { a.addAction(UIAlertAction(title: label, style: .default) { _ in run() }) }
+            a.addAction(UIAlertAction(title: choices.isEmpty ? "OK" : "Cancel", style: .cancel))
+            controller.present(a, animated: true)
+        }
+
+        /// Asks for a link and plays it; what the API refuses is shown over the player.
+        private func open(_ t: Title, _ episode: PlayEpisode?, at: Double?) async {
+            do {
+                guard let next = try await CatalogStore.shared.playItem(for: t, episode: episode) else { return }
+                if closed { await CatalogStore.shared.endSession(next); return }
+                start(next, at: at ?? Double(next.startAt))
+            } catch let e as APIError {
+                let again: @MainActor () -> Void = { [weak self] in Task { await self?.open(t, episode, at: at) } }
+                if e.code == "SCREEN_LIMIT_REACHED", let devices = e.devices, !devices.isEmpty {
+                    ask("Too many screens", "Your plan's screens are all in use. Stop one to watch here.", devices.map { d in
+                        ("Stop \(d.name)", { [weak self] in
+                            self?.stop(d, then: again)
+                        })
+                    })
+                } else if e.status == 402 {
+                    ask(e.message, "Subscribe in the IMAXX app on your phone: My Space → Subscription", [("Try again", again)])
+                } else { ask(e.message, nil, [("Try again", again)]) }
+            } catch {}
         }
 
         func start(_ item: PlayItem, at seconds: Double) {
@@ -350,7 +512,17 @@ struct PlayerView: UIViewControllerRepresentable {
                 guard i.status == .failed else { return }
                 Task { @MainActor in await self?.reload() }
             }
+            if let ended { NotificationCenter.default.removeObserver(ended) }
+            ended = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if PlaySettings.autoplay { self?.playNext() } }
+            }
             player.replaceCurrentItem(with: playerItem)
+            if item.title != nil {
+                offer = ""
+                controller?.contextualActions = []
+                fillMenu()
+                startBeat()
+            }
             if seconds > 0 { player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) }
             player.play()
         }
@@ -368,14 +540,21 @@ struct PlayerView: UIViewControllerRepresentable {
 
         /// Signed links expire (`403 STREAM_LINK_EXPIRED`): one new link, at most once a minute.
         private func reload() async {
-            guard !closed, let t = item.title, Date.now.timeIntervalSince(reloadedAt) > 60 else { return }
+            guard Date.now.timeIntervalSince(reloadedAt) > 60 else {
+                if item.title != nil { ask("This video could not be played.", nil, [("Try again", { [weak self] in Task { await self?.replay() } })]) }
+                return
+            }
+            await replay()
+        }
+
+        private func replay() async {
+            guard !closed, !busy, let t = item.title else { return }
+            busy = true
             reloadedAt = .now
-            let old = item
             let at = player.currentTime().seconds
-            await CatalogStore.shared.endSession(old)
-            guard let next = try? await CatalogStore.shared.playItem(for: t, episode: old.episode) else { return }
-            if closed { await CatalogStore.shared.endSession(next); return }
-            start(next, at: at.isFinite && at > 0 ? at : Double(next.startAt))
+            await CatalogStore.shared.endSession(item)
+            await open(t, item.episode, at: at.isFinite && at > 0 ? at : nil)
+            busy = false
         }
 
         func close() {
@@ -385,6 +564,8 @@ struct PlayerView: UIViewControllerRepresentable {
             rateObserver = nil
             statusObserver = nil
             if let timeObserver { player.removeTimeObserver(timeObserver) }
+            if let clock { player.removeTimeObserver(clock) }
+            if let ended { NotificationCenter.default.removeObserver(ended) }
             player.pause()
             player.replaceCurrentItem(with: nil)
             guard item.title != nil else { return }
@@ -402,7 +583,7 @@ struct PlayerView: UIViewControllerRepresentable {
 struct SearchView: View {
     @ObservedObject private var store = CatalogStore.shared
     @State private var query = ""
-    @State private var path: [Title] = []
+    @State private var path: [Page] = []
     @State private var results: [Title] = CatalogStore.shared.catalog.all
     @State private var message: String?
 
@@ -412,7 +593,7 @@ struct SearchView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(Theme.posterSize.width), spacing: Theme.gap), count: 6),
                           spacing: Theme.gap) {
                     ForEach(results) { t in
-                        Button { path.append(t) } label: {
+                        Button { path.append(.title(t)) } label: {
                             ArtView(title: t).frame(width: Theme.posterSize.width, height: Theme.posterSize.height)
                         }
                         .buttonStyle(.card)
@@ -436,7 +617,7 @@ struct SearchView: View {
                     message = e.code == "RATE_LIMITED" ? "Too many searches. Try again soon." : e.message
                 } catch {}
             }
-            .navigationDestination(for: Title.self) { DetailsView(title: $0) { path.append($0) } }
+            .navigationDestination(for: Page.self) { PageView(page: $0) { path.append($0) } }
         }
     }
 }
@@ -447,7 +628,7 @@ struct SearchView: View {
 struct MyListView: View {
     @ObservedObject private var store = CatalogStore.shared
     @ObservedObject private var session = TVSession.shared
-    @State private var path: [Title] = []
+    @State private var path: [Page] = []
     @State private var mine: CatalogStore.MySpace?
 
     private var message: String? {
@@ -468,13 +649,13 @@ struct MyListView: View {
                     if let message {
                         Text(message).font(.system(size: 28)).foregroundStyle(Theme.muted).padding(.leading, Theme.safeX)
                     }
-                    RailView(title: "Continue Watching", items: resume, style: "continue") { path.append($0) }
-                    RailView(title: "My List", items: list) { path.append($0) }
-                    RailView(title: "Watch History", items: store.live ? mine?.history ?? [] : []) { path.append($0) }
+                    RailView(title: "Continue Watching", items: resume, style: "continue") { path.append(.title($0)) }
+                    RailView(title: "My List", items: list) { path.append(.title($0)) }
+                    RailView(title: "Watch History", items: store.live ? mine?.history ?? [] : []) { path.append(.title($0)) }
                 }
                 .padding(.vertical, 40)
             }
-            .navigationDestination(for: Title.self) { DetailsView(title: $0) { path.append($0) } }
+            .navigationDestination(for: Page.self) { PageView(page: $0) { path.append($0) } }
             .onAppear { Task { await load() } }
         }
     }

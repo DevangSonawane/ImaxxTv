@@ -6,6 +6,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 import '../auth/auth_widgets.dart';
 import '../auth/otp_screen.dart';
+import 'edit_account_screen.dart';
 import 'parental_pin_screen.dart';
 
 /// Account: membership details, security, devices, TV sign-in, sign out.
@@ -97,6 +98,13 @@ class AccountScreen extends StatelessWidget {
                         onTap: u.emailVerified ? null : () => _verifyEmail(context),
                       ),
                     if (u?.phone != null) _Row(icon: Icons.phone_iphone_rounded, title: u!.phone!),
+                    if (u != null)
+                      _Row(
+                        icon: Icons.edit_outlined,
+                        title: 'Edit my details',
+                        subtitle: 'Name, number, language, notifications',
+                        onTap: () => Navigator.of(context).push(SmoothRoute(const EditAccountScreen())),
+                      ),
                   ],
                 ),
                 _Group(
@@ -294,7 +302,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   late Future<List<Device>> _future = session.devices();
 
   static IconData _icon(String platform) => switch (platform) {
-    'android_tv' || 'fire_tv' || 'jio_stb' => Icons.tv_rounded,
+    'android_tv' || 'fire_tv' || 'jio_stb' || 'tizen' || 'webos' || 'vidaa' || 'tvos' || 'roku' => Icons.tv_rounded,
     'web' => Icons.laptop_mac_rounded,
     'ios' => Icons.phone_iphone_rounded,
     _ => Icons.phone_android_rounded,

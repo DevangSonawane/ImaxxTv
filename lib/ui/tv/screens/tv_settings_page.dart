@@ -30,6 +30,7 @@ class _TvSettingsScreenState extends State<TvSettingsScreen> {
 
   void nextAudio() => playbackSettings.setAudioLanguage(_next(_audio, playbackSettings.audioLanguage));
   void nextSubtitles() => playbackSettings.setSubtitleLanguage(_next(_subs, playbackSettings.subtitleLanguage));
+  void toggleAutoplay() => playbackSettings.setAutoplayNext(!playbackSettings.autoplayNext);
   void toggleDolby() {
     if (playbackSettings.capabilities.anyDolby) playbackSettings.setDolby(!playbackSettings.dolby);
   }
@@ -74,13 +75,15 @@ class _TvSettingsScreenState extends State<TvSettingsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Audio & subtitles', style: TvText.h1),
+              Text('Playback settings', style: TvText.h1),
               const SizedBox(height: 8),
               Text('OK changes a setting. Applied when a video starts.', style: TvText.body),
               const SizedBox(height: 36),
               _row(
                 'Audio language',
-                s.audioLanguage == PlaybackSettings.original ? 'Original' : appLanguages[s.audioLanguage] ?? s.audioLanguage,
+                s.audioLanguage == PlaybackSettings.original
+                    ? 'Original'
+                    : appLanguages[s.audioLanguage] ?? s.audioLanguage,
                 null,
                 nextAudio,
                 autofocus: true,
@@ -99,6 +102,7 @@ class _TvSettingsScreenState extends State<TvSettingsScreen> {
                 null,
                 nextSubtitles,
               ),
+              _row('Autoplay next episode', s.autoplayNext ? 'On' : 'Off', null, toggleAutoplay),
             ],
           ),
         );

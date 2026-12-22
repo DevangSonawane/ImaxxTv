@@ -28,11 +28,18 @@ class PaymentsApi {
   );
 
   /// `409 SUBSCRIPTION_ACTIVE` (use a plan change), `409 AUTOPAY_ACTIVE`.
-  Future<Checkout> buyPlan(String planId, {String? couponCode, bool autoRenew = true}) =>
-      _checkout('/checkout/subscription', {'planId': planId, 'couponCode': ?couponCode, 'autoRenew': autoRenew});
+  Future<Checkout> buyPlan(String planId, {String? couponCode, bool autoRenew = true, bool useCoins = false}) =>
+      _checkout('/checkout/subscription', {
+        'planId': planId,
+        'couponCode': ?couponCode,
+        'autoRenew': autoRenew,
+        if (useCoins) 'useCoins': true,
+      });
 
-  Future<Checkout> rent(String titleId) => _checkout('/checkout/rent', {'titleId': titleId});
-  Future<Checkout> buy(String titleId) => _checkout('/checkout/buy', {'titleId': titleId});
+  Future<Checkout> rent(String titleId, {bool useCoins = false}) =>
+      _checkout('/checkout/rent', {'titleId': titleId, if (useCoins) 'useCoins': true});
+  Future<Checkout> buy(String titleId, {bool useCoins = false}) =>
+      _checkout('/checkout/buy', {'titleId': titleId, if (useCoins) 'useCoins': true});
 
   Future<Checkout> _checkout(String path, Map<String, dynamic> body) async =>
       Checkout.fromJson(_obj(await _api.post(path, auth: true, body: body)));

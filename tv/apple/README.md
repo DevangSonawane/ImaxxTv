@@ -12,6 +12,7 @@ Account / TV sign-in. Uses native tvOS pieces: card focus effect, top tab bar,
 | `ImaxxTV/Session.swift` | Device-code sign-in, profiles, token refresh, keychain |
 | `ImaxxTV/Payments.swift` | Plan card, paywall ("Scan to subscribe", plays once the phone has paid), QR codes |
 | `ImaxxTV/Account.swift` | Account tab, sign-in code, Who's watching, PIN pad |
+| `ImaxxTV/More.swift` | Maintenance / update, screen limit, ratings, reports, browse, people, notifications, help |
 | `ImaxxTV/Screens.swift` | Home, Details, Player, Search, My Space |
 | `ImaxxTV/Components.swift` | Art, rails, buttons |
 | `ImaxxTV/Theme.swift` | Design tokens |

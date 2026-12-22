@@ -29,11 +29,12 @@ class HomeSection {
     this.items = const [],
     this.personal = false,
     this.large = false,
+    this.subtitle,
   });
 
   final String id;
   final HomeRowType type;
-  final String? title;
+  final String? title, subtitle;
   final CardStyle style;
   final List<Media> items;
   final bool personal;
@@ -123,6 +124,9 @@ class PlaySource {
     this.sessionId,
     this.subtitles = const [],
     this.reload,
+    this.info,
+    this.next,
+    this.localId,
   });
   final String source;
   final String label;
@@ -138,6 +142,21 @@ class PlaySource {
 
   /// Asks for a new signed link (the old one answers `403 STREAM_LINK_EXPIRED`).
   final Future<PlaySource?> Function()? reload;
+
+  /// Main video only: markers, heartbeat interval, link expiry, ads.
+  final PlayInfo? info;
+
+  /// The episode after this one, when there is one.
+  final Future<PlaySource?> Function()? next;
+
+  /// Set for a downloaded file: its record in `Downloads`.
+  final String? localId;
+
+  /// "S1 E4 · The Return", for the Next episode button.
+  String? get nextLabel {
+    final n = info?.nextEpisode;
+    return n == null ? null : [n.label, if (n.title.isNotEmpty) n.title].join(' · ');
+  }
 
   bool get isNetwork => source.startsWith('http');
 }
@@ -290,6 +309,7 @@ class CatalogueRepository extends ChangeNotifier {
             id: r.id,
             type: r.type,
             title: r.title,
+            subtitle: r.subtitle,
             style: r.type == HomeRowType.top10 ? CardStyle.numbered : r.cardStyle,
             personal: r.personal,
             items: r.items.map(mediaFromCard).toList(),
@@ -313,6 +333,9 @@ class CatalogueRepository extends ChangeNotifier {
     if (d.inWatchlist != null) _listOverrides[m.id] = d.inWatchlist!;
     return TitleView(media: media, detail: d, seasons: d.seasons, inWatchlist: d.inWatchlist ?? isInWatchlist(m));
   }
+
+  /// A title from a link or notification: its id or slug is all that is known.
+  Future<Media> resolve(String idOrSlug) async => mediaFromDetail(await api.title(idOrSlug));
 
   Future<List<Episode>> episodes(Media m, int season) async {
     if (!m.fromApi) {
@@ -405,10 +428,13 @@ class CatalogueRepository extends ChangeNotifier {
 
   Future<PlaySource> _playSource(Media m, String? episodeId, String label) async {
     final p = episodeId == null ? await api.playTitle(m.id) : await api.playEpisode(episodeId);
+    final next = p.nextEpisode;
     return PlaySource(
       source: p.hlsUrl,
       label: label,
       isTrailer: false,
+      info: p,
+      next: next == null ? null : () => _playSource(m, next.id, '${m.title} · ${next.label}'),
       progress: ProgressTarget(titleId: m.id, episodeId: episodeId),
       startAt: p.resumeSeconds == null ? null : Duration(seconds: p.resumeSeconds!),
       sessionId: p.sessionId,
@@ -417,8 +443,30 @@ class CatalogueRepository extends ChangeNotifier {
     );
   }
 
-  /// Keeps a main-video session alive; null for trailers.
-  PlaybackSession? playbackSession(PlaySource s) => s.sessionId == null ? null : PlaybackSession(api, s.sessionId!);
+  /// Keeps a main-video session alive; null for trailers. [onEnded]: the server closed it.
+  PlaybackSession? playbackSession(PlaySource s, {VoidCallback? onEnded}) => s.sessionId == null
+      ? null
+      : PlaybackSession(
+          api,
+          s.sessionId!,
+          interval: Duration(seconds: s.info?.heartbeatSeconds ?? 60),
+          onEnded: onEnded,
+        );
+
+  // ---------------------------------------------------------------- ratings
+
+  /// Rates (1–5) and, when [body] isn't empty, reviews a title; sending again edits it.
+  /// Kids profiles only send stars.
+  Future<({MyReview? review, RatingSummary summary})> rate(Media m, int rating, {String? body}) {
+    final text = body?.trim() ?? '';
+    final kids = session.activeProfile?.isKids ?? false;
+    return api.saveReview(m.id, rating, body: text.isEmpty ? null : text, starsOnly: kids);
+  }
+
+  Future<RatingSummary> removeRating(Media m) => api.deleteReview(m.id);
+
+  Future<ReviewPage> reviews(Media m, {ReviewSort sort = ReviewSort.recent, bool withText = true, int page = 1}) =>
+      api.reviews(m.id, sort: sort, withText: withText, page: page);
 
   /// For a link that was fetched but never opened (the user left the screen meanwhile).
   void discard(PlaySource? s) {
@@ -774,33 +822,63 @@ class ProgressReporter {
     if (_dur <= Duration.zero) return;
     _lastSent = DateTime.now();
     try {
-      final r = await _api.saveProgress(
-        titleId: target.titleId,
-        episodeId: target.episodeId,
-        positionSeconds: _pos.inSeconds,
-        durationSeconds: _dur.inSeconds,
-      );
+      final r = await save(_pos.inSeconds, _dur.inSeconds);
       if (r.completed && !_completed) {
         _completed = true;
         onCompleted?.call();
       }
     } on ApiException catch (_) {}
   }
+
+  /// Downloads override this to keep the position on the device too.
+  @protected
+  Future<ProgressResult> save(int positionSeconds, int durationSeconds) => _api.saveProgress(
+    titleId: target.titleId,
+    episodeId: target.episodeId,
+    positionSeconds: positionSeconds,
+    durationSeconds: durationSeconds,
+  );
 }
 
-/// Keeps a playback session alive while the player is open: a heartbeat every 60 s,
-/// then [close]. Failures are swallowed; the next beat tries again.
+/// Keeps a playback session alive while the player is open: a heartbeat as often as the
+/// server asks (60 s unless it says otherwise), then [close]. A failed beat is tried again
+/// at the next one, except `410 SESSION_ENDED`, which calls [onEnded] once.
 class PlaybackSession {
-  PlaybackSession(this._api, this.id, {Duration interval = const Duration(seconds: 60)}) {
-    _timer = Timer.periodic(interval, (_) => _api.playbackHeartbeat(id).catchError((_) {}));
+  PlaybackSession(this._api, this.id, {this.interval = const Duration(seconds: 60), this.onEnded}) {
+    _schedule(interval);
   }
 
   final CatalogueApi _api;
   final String id;
-  late final Timer _timer;
+  final Duration interval;
+  final VoidCallback? onEnded;
+  Timer? _timer;
+  bool _closed = false;
+
+  void _schedule(Duration after) {
+    if (!_closed) _timer = Timer(after, _beat);
+  }
+
+  Future<void> _beat() async {
+    var next = interval;
+    try {
+      final s = await _api.playbackHeartbeat(id);
+      if (s != null && s > 0) next = Duration(seconds: s);
+    } on ApiException catch (e) {
+      if (e.code == 'SESSION_ENDED') {
+        if (_closed) return;
+        _closed = true;
+        onEnded?.call();
+        return;
+      }
+    }
+    _schedule(next);
+  }
 
   Future<void> close() async {
-    _timer.cancel();
+    if (_closed) return;
+    _closed = true;
+    _timer?.cancel();
     try {
       await _api.endPlayback(id);
     } on ApiException catch (_) {}

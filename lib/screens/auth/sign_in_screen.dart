@@ -6,6 +6,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 import 'auth_widgets.dart';
 import 'forgot_password_screen.dart';
+import 'google_button.dart';
 import 'otp_screen.dart';
 import 'sign_up_screen.dart';
 
@@ -114,6 +115,12 @@ class _SignInScreenState extends State<SignInScreen> {
             Center(child: Text('OR', style: AppText.caption)),
             const SizedBox(height: 14),
             AuthButton(label: 'Use a Sign-In Code', primary: false, onTap: _useCode),
+            GoogleButton(
+              onError: (e) => setState(() {
+                _error = e == null ? null : googleError(e);
+                _errorCode = e is ApiException ? e.code : null;
+              }),
+            ),
             const SizedBox(height: 14),
             LinkText(
               'Forgot password?',
@@ -259,19 +266,17 @@ class _RecoverScreenState extends State<RecoverScreen> {
       _error = null;
     });
     try {
-      await session.sendRecovery(email);
+      final resendAfter = await session.sendRecovery(email);
       if (!mounted) return;
       Navigator.of(context).push(
         SmoothRoute(
           OtpScreen(
             title: 'Recover your account',
             destination: email,
+            resendAfter: resendAfter,
             buttonLabel: 'Recover Account',
             onSubmit: (otp) => session.verifyRecovery(email, otp),
-            onResend: () async {
-              await session.sendRecovery(email);
-              return 60;
-            },
+            onResend: () => session.sendRecovery(email),
           ),
         ),
       );

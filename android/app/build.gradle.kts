@@ -1,8 +1,23 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// The website that opens the app, from the same `--dart-define=WEBSITE_HOST=…` the Dart code
+// reads. Without it the link filter gets a host that can never exist.
+val websiteHost: String =
+    (project.findProperty("dart-defines") as String?)
+        .orEmpty()
+        .split(",")
+        .filter { it.isNotEmpty() }
+        .map { String(Base64.getDecoder().decode(it)) }
+        .firstOrNull { it.startsWith("WEBSITE_HOST=") }
+        ?.substringAfter("=")
+        ?.ifEmpty { null }
+        ?: "website.invalid"
 
 android {
     namespace = "com.example.imaxxtv"
@@ -27,6 +42,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["websiteHost"] = websiteHost
     }
 
     buildTypes {

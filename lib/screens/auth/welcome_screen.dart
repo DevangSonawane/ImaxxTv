@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
+import '../help/help_screen.dart';
+import '../help/page_screen.dart';
 import 'auth_widgets.dart';
 import 'forgot_password_screen.dart';
 import 'sign_in_screen.dart';
@@ -118,7 +120,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   Image.asset('assets/brand/wordmark_tv.png', height: 22),
                   const Spacer(),
                   TextButton(
-                    onPressed: () => showToast(context, 'Privacy policy coming soon'),
+                    onPressed: () => Navigator.of(context).push(SmoothRoute(const HelpScreen())),
+                    child: Text('HELP', style: AppText.label.copyWith(fontSize: 12.5, letterSpacing: 0.6)),
+                  ),
+                  TextButton(
+                    onPressed: () => LegalPage.privacy.open(context),
                     child: Text('PRIVACY', style: AppText.label.copyWith(fontSize: 12.5, letterSpacing: 0.6)),
                   ),
                   TextButton(

@@ -74,6 +74,10 @@ function useRegistry(req as Object) as Object
     res = { kind: req.kind, ok: true, status: 200, request: req, data: "" }
     if req.registry = "load"
         if section.Exists("value") then res.data = section.Read("value")
+        if section.Exists("autoplay") then res.autoplay = section.Read("autoplay")
+    else if req.registry = "autoplay"
+        section.Write("autoplay", req.value)
+        section.Flush()
     else
         if req.value = ""
             section.Delete("value")

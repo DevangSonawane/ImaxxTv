@@ -41,7 +41,7 @@
       var c = card(t, r.style === 'continue' ? 'wide' : r.style);
       return r.style === 'top10' ? '<div class="rank">' + (t.rank || i + 1) + '</div>' + c : c;
     }).join('');
-    return '<section class="rail"><h2>' + esc(r.title) + '</h2>' +
+    return '<section class="rail"><h2>' + esc(r.title) + (r.subtitle ? '<small>' + esc(r.subtitle) + '</small>' : '') + '</h2>' +
       '<div class="track-wrap"><div class="track">' + html + '</div></div></section>';
   }
 
@@ -73,7 +73,18 @@
     return '<div class="scroller">' +
       '<div class="hero"><div class="inner" id="hero-info">' + heroInfo(hero) + '</div></div>' +
       C.rails.map(rail).join('') +
+      browseChips() +
       '</div>';
+  }
+
+  function browseChips() { return chips('Browse', (C.menus || []).map(function (m, i) { return ['browse', i, m.name]; })); }
+
+  /* Buttons that open another page: [[action, id, label]]. */
+  function chips(name, list) {
+    if (!list.length) return '';
+    return '<div class="chips vrow"><h2>' + esc(name) + '</h2><div class="buttons">' + list.map(function (c) {
+      return '<div class="btn focusable" data-action="' + c[0] + '" data-id="' + esc(c[1]) + '">' + esc(c[2]) + '</div>';
+    }).join('') + '</div></div>';
   }
 
   function episodesRail(t) {
@@ -112,7 +123,8 @@
       (t.original ? '<div class="kicker">IMAXX ORIGINAL</div>' : '') +
       '<div class="display">' + esc(t.title) + '</div>' +
       '<div class="meta">' + join([t.year, t.rating, t.duration, t.language]) + '</div>' +
-      '<div class="caption">' + esc((t.genres || []).join(' · ')) + '</div>' +
+      '<div class="caption">' + (t.score && t.score.count ? '<b class="score">★ ' + Number(t.score.average).toFixed(1) + '</b> (' + t.score.count + ')&nbsp;&nbsp; ' : '') +
+      esc((t.genres || []).join(' · ')) + '</div>' +
       (t.comingSoon ? '<div class="caption" style="color:var(--gold)">Coming soon</div>' : '') +
       (t.error ? '<div class="caption" style="color:#ff5a5a">' + esc(t.error) + '</div>' : '') +
       '<div class="body" style="-webkit-line-clamp:5">' + esc(t.synopsis) + '</div>' +
@@ -121,9 +133,13 @@
       (canPlay(t) ? '<div class="btn focusable" data-action="play" data-id="' + esc(t.id) + '"><span class="icon">▶</span>' + (t.fromApi ? playLabel(t) : (t.progress > 0 ? 'Resume' : 'Play Trailer')) + '</div>' : '') +
       (t.fromApi && t.hasTrailer ? '<div class="btn focusable" data-action="trailer" data-id="' + esc(t.id) + '"><span class="icon">🎬</span>Trailer</div>' : '') +
       '<div class="btn focusable" data-action="mylist" data-id="' + esc(t.id) + '"><span class="icon">' + (t.inList ? '✓' : '＋') + '</span>My List</div>' +
+      (t.fromApi ? button('rate', t.myReview ? '★' : '☆', t.myReview ? 'Rated ' + t.myReview.rating + '/5' : 'Rate', ' data-id="' + esc(t.id) + '"') +
+        button('report', '⚑', 'Report', ' data-id="' + esc(t.id) + '"') : '') +
       '</div></div></div>' +
       '<div style="height:120px"></div>' +
       episodesRail(t) +
+      chips('Cast & crew', (t.people || []).slice(0, 12).map(function (p) { return ['person', p.personId, p.name]; })) +
+      chips('Categories', (t.categories || []).map(function (c) { return ['category', c.slug, c.name]; })) +
       rail({ title: 'More Like This', style: 'poster', items: more.map(function (x) { return x.id; }) }) +
       '</div>';
   }
@@ -242,10 +258,12 @@
         '<div class="step" style="margin:24px 0 12px;font-size:30px">Signed in as ' + esc(user.name || user.email || user.phone || 'you') + '</div>' +
         (Api.profile() ? '<div class="body">Watching as ' + esc(Api.profile().name) + '</div>' : '') +
         planCard(Api.plan) +
-        '<div class="buttons" style="margin-top:40px">' + button('profiles', '👤', 'Switch profile') + button('signout', '⎋', 'Sign out') + '</div>' +
-        '<div class="step" style="margin:48px 0 8px;font-size:30px">Audio &amp; subtitles</div>' +
+        '<div class="buttons" style="margin-top:40px">' + button('profiles', '👤', 'Switch profile') +
+        (Api.profile() ? button('inbox', '🔔', 'Notifications' + (Api.unread ? ' (' + Api.unread + ')' : '')) : '') + button('help', '?', 'Help') + button('signout', '⎋', 'Sign out') + '</div>' +
+        '<div class="step" style="margin:48px 0 8px;font-size:30px">Playback</div>' +
         '<div class="buttons">' + button('setaudio', '🔊', 'Audio language: ' + PlaySettings.audio()) +
-        button('setsubs', '💬', 'Subtitles: ' + PlaySettings.subtitles()) + '</div>' +
+        button('setsubs', '💬', 'Subtitles: ' + PlaySettings.subtitles()) +
+        button('setnext', '⏭', 'Autoplay next episode: ' + (PlaySettings.autoplay() ? 'On' : 'Off')) + '</div>' +
         '<div class="caption" style="margin-top:12px">OK changes a setting. Dolby audio is played when a title has it and your TV supports it.</div></div></div>';
     }
     s = s || {};
@@ -254,10 +272,11 @@
       : '<div class="caption" style="margin-top:40px">Getting a code…</div>';
     return '<div class="signin"><div class="steps">' +
       '<div class="display" style="font-size:56px">Sign in with your phone</div>' +
+      (Api.reason ? '<div class="caption" style="color:#ff5a5a">' + esc(Api.reason) + '</div>' : '') +
       '<div class="step" style="margin-top:32px">1.&nbsp; Open the IMAXX app on your phone' + (s.url ? ', or go to ' + esc(s.url) : '') + '</div>' +
       '<div class="step">2.&nbsp; Go to My Space → Sign in on TV</div>' +
       '<div class="step">3.&nbsp; Enter this code</div>' + code +
-      '<div class="buttons" style="margin-top:40px">' + button('newcode', '↻', s.error ? 'Try again' : 'Get a new code') + '</div>' +
+      '<div class="buttons" style="margin-top:40px">' + button('newcode', '↻', s.error ? 'Try again' : 'Get a new code') + button('help', '?', 'Help') + '</div>' +
       '</div>' + qr(s.qr, 'Scan to sign in') + '</div>';
   }
 
@@ -289,9 +308,11 @@
 
   window.Views = {
     title: title,
+    card: card,
     art: art,
     heroInfo: heroInfo,
     home: home,
+    browseChips: browseChips,
     details: details,
     search: search,
     searchResults: searchResults,

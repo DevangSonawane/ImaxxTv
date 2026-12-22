@@ -14,6 +14,7 @@ class Session extends ChangeNotifier {
   Session({TokenStore? tokens, ApiClient? api}) : tokens = tokens ?? TokenStore() {
     this.api = api ?? ApiClient(this.tokens);
     this.api.onSessionExpired = _expire;
+    this.api.onAccountBlocked = () => _expire(blocked: true);
   }
 
   final TokenStore tokens;
@@ -34,6 +35,10 @@ class Session extends ChangeNotifier {
   /// Set when the session ended by itself (revoked elsewhere, expired), for the login screen.
   String? expiredReason;
 
+  /// Runs while the tokens still work, just before a sign-out or account deletion
+  /// (push uses it: `DELETE /me/push-token` needs a login).
+  Future<void> Function()? beforeSignOut;
+
   void _set(SessionStage s) {
     _stage = s;
     notifyListeners();
@@ -46,11 +51,12 @@ class Session extends ChangeNotifier {
     if (!await tokens.hasSession) return _set(SessionStage.signedOut);
     try {
       _user = User.fromJson(await api.get('/me') as Map<String, dynamic>);
+      await tokens.setLastUserId(_user!.id);
       await loadProfiles();
       _set(SessionStage.choosingProfile);
     } on ApiException catch (e) {
-      if (e.code == ApiException.network && _user == null) {
-        // Offline with saved tokens: still go to profiles; it will show a retry.
+      if (e.isTemporary && _user == null) {
+        // Offline, or the API is paused: keep the login and go to profiles, which offers a retry.
         _set(SessionStage.choosingProfile);
       } else if (_stage != SessionStage.signedOut) {
         await tokens.clear();
@@ -59,9 +65,11 @@ class Session extends ChangeNotifier {
     }
   }
 
-  void _expire() {
+  void _expire({bool blocked = false}) {
     if (_stage == SessionStage.signedOut) return;
-    expiredReason = 'You were signed out. Please sign in again.';
+    expiredReason = blocked
+        ? 'This account has been blocked. Contact support for help.'
+        : 'You were signed out. Please sign in again.';
     _clearLocal();
   }
 
@@ -78,6 +86,7 @@ class Session extends ChangeNotifier {
     final m = data as Map<String, dynamic>;
     await tokens.save(m);
     _user = User.fromJson(m['user'] as Map<String, dynamic>);
+    await tokens.setLastUserId(_user!.id);
     expiredReason = null;
     try {
       await loadProfiles();
@@ -135,7 +144,12 @@ class Session extends ChangeNotifier {
     return sent;
   }
 
-  Future<void> forgotPassword(String email) => api.post('/auth/password/forgot', body: {'email': email});
+  /// Seconds until another code can be sent.
+  static int _resendAfter(dynamic d) => (d is Map ? d['resendAfter'] as num? : null)?.toInt() ?? 60;
+
+  /// Returns `resendAfter` seconds.
+  Future<int> forgotPassword(String email) async =>
+      _resendAfter(await api.post('/auth/password/forgot', body: {'email': email}));
 
   /// Returns the reset token.
   Future<String> verifyResetOtp(String email, String otp) async {
@@ -146,18 +160,28 @@ class Session extends ChangeNotifier {
   Future<void> resetPassword(String resetToken, String newPassword) =>
       api.post('/auth/password/reset', body: {'resetToken': resetToken, 'newPassword': newPassword});
 
-  Future<void> sendRecovery(String email) => api.post('/auth/recover', body: {'email': email});
+  /// Returns `resendAfter` seconds.
+  Future<int> sendRecovery(String email) async => _resendAfter(await api.post('/auth/recover', body: {'email': email}));
 
   Future<void> verifyRecovery(String email, String otp) async => _signedIn(
     await api.post('/auth/recover/verify', body: {'email': email, 'otp': otp, 'device': await tokens.device()}),
   );
 
   Future<void> logout() async {
+    await _beforeSignOut();
     try {
       await api.post('/auth/logout', auth: true);
     } on ApiException catch (_) {}
     expiredReason = null;
     await _clearLocal();
+  }
+
+  Future<void> _beforeSignOut() async {
+    try {
+      await beforeSignOut?.call().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Signing out never waits for this.
+    }
   }
 
   /// Approves a TV sign-in code from this (logged in) phone.
@@ -228,6 +252,7 @@ class Session extends ChangeNotifier {
 
   /// DELETE /me: logs out everywhere; recoverable for 30 days.
   Future<void> deleteAccount() async {
+    await _beforeSignOut();
     await api.delete('/me');
     expiredReason = null;
     await _clearLocal();
@@ -250,7 +275,8 @@ class Session extends ChangeNotifier {
     await _afterPinChange();
   }
 
-  Future<void> forgotPin() => api.post('/me/pin/forgot', auth: true);
+  /// Emails a code to reset the PIN. Returns `resendAfter` seconds.
+  Future<int> forgotPin() async => _resendAfter(await api.post('/me/pin/forgot', auth: true));
 
   Future<void> removePin({String? currentPin, String? password, String? otp}) async {
     await api.post('/me/pin/remove', auth: true, body: {'currentPin': ?currentPin, 'password': ?password, 'otp': ?otp});

@@ -14,6 +14,7 @@ struct Catalog: Decodable {
         let title: String
         let style: String  // continue | top10 | large | poster | wide
         let items: [String]
+        var subtitle: String?
     }
 
     func title(_ id: String) -> Title? { titles[id] }
@@ -59,6 +60,10 @@ struct Title: Decodable, Identifiable, Hashable {
     var resume: CatalogueAPI.Resume?
     var inList: Bool?
     var comingSoon: Bool?
+    var score: CatalogueAPI.Score?
+    var myReview: CatalogueAPI.Review?
+    var categories: [CatalogueAPI.Ref]?
+    var people: [CatalogueAPI.PersonRef]?
 
     struct Palette: Decodable, Hashable {
         let a: String
@@ -109,6 +114,8 @@ struct APIError: Error, LocalizedError {
     var attemptsLeft: Int?
     /// Ways to unlock the title, with `402 PAYMENT_REQUIRED`.
     var options: PaywallOptions?
+    /// Who is watching, with `409 SCREEN_LIMIT_REACHED`.
+    var devices: [ActiveDevice]?
     var errorDescription: String? { message }
 }
 
@@ -128,10 +135,12 @@ enum CatalogueAPI {
             struct Details: Decodable {
                 let attemptsLeft: Int?
                 let options: PaywallOptions?
-                private enum K: String, CodingKey { case attemptsLeft, options }
+                let devices: [ActiveDevice]?
+                private enum K: String, CodingKey { case attemptsLeft, options, activeDevices }
                 init(from d: Decoder) throws {
                     attemptsLeft = try? d.container(keyedBy: K.self).decode(Int.self, forKey: .attemptsLeft)
                     options = try? d.container(keyedBy: K.self).decode(PaywallOptions.self, forKey: .options)
+                    devices = try? d.container(keyedBy: K.self).decode([ActiveDevice].self, forKey: .activeDevices)
                 }
             }
         }
@@ -166,6 +175,8 @@ enum CatalogueAPI {
                 await TVSession.shared.expire()
             } else if e.status == 401, deadSession.contains(e.code) {
                 await TVSession.shared.expire()
+            } else if e.code == "ACCOUNT_BLOCKED" {
+                await TVSession.shared.expire("This account is blocked. Please contact support.")
             } else if e.code == "PROFILE_LOCKED", !path.hasPrefix("/profiles") {
                 await TVSession.shared.locked()
             }
@@ -203,8 +214,10 @@ enum CatalogueAPI {
             if let d = env.data { return d }
             if let none = Empty() as? T { return none }
         }
+        if env.error?.code == "MAINTENANCE" { await AppStatus.shared.maintenance(env.error?.message) }
         throw APIError(code: env.error?.code ?? "BAD_RESPONSE", message: env.error?.message ?? "Something went wrong.",
-                       status: status, attemptsLeft: env.error?.details?.attemptsLeft, options: env.error?.details?.options)
+                       status: status, attemptsLeft: env.error?.details?.attemptsLeft, options: env.error?.details?.options,
+                       devices: env.error?.details?.devices)
     }
 
     struct Card: Decodable {
@@ -241,6 +254,7 @@ enum CatalogueAPI {
         let id: String
         let type: String
         let title: String?
+        let subtitle: String?
         let cardStyle: String?
         let items: [Card]
     }
@@ -249,7 +263,7 @@ enum CatalogueAPI {
     struct CardPage: Decodable { let items: [Card]; let total: Int? }
 
     struct Named: Decodable { let name: String }
-    struct Crew: Decodable { let name: String; let role: String? }
+    struct Crew: Decodable { let personId: String?; let name: String; let role: String? }
     struct Season: Decodable { let seasonNumber: Int; let episodeCount: Int? }
     struct Detail: Decodable {
         let id: String
@@ -263,8 +277,10 @@ enum CatalogueAPI {
         let seasons: [Season]?
         let bannerUrl: String?
         let isComingSoon: Bool?
+        let categories: [Ref]?
+        let rating: Score?
         let viewer: Viewer?
-        struct Viewer: Decodable { let inWatchlist: Bool?; let resume: Resume? }
+        struct Viewer: Decodable { let inWatchlist: Bool?; let resume: Resume?; let myReview: Review? }
     }
 
     struct Episode: Decodable, Identifiable, Hashable {
@@ -284,6 +300,11 @@ enum CatalogueAPI {
         let session: Session?
         let stream: Stream
         let resume: Resume?
+        let heartbeatIntervalSeconds: Double?
+        let markers: Markers?
+        let nextEpisode: Next?
+        struct Markers: Decodable { let introStartSeconds: Double?; let introEndSeconds: Double?; let creditsStartSeconds: Double? }
+        struct Next: Decodable { let id: String; let seasonNumber: Int; let episodeNumber: Int }
         struct Session: Decodable { let id: String? }
         struct Stream: Decodable { let hlsUrl: String }
     }
@@ -326,6 +347,9 @@ struct PlayItem: Identifiable {
     var episode: PlayEpisode?
     var startAt = 0
     var sessionId: String?
+    var beat = 60.0
+    var markers: CatalogueAPI.Play.Markers?
+    var next: PlayEpisode?
 }
 
 /// The episode a Play button is for; `label` is "S1 E3".
@@ -357,7 +381,7 @@ final class CatalogStore: ObservableObject {
                 let style = row.type == "continue_watching" ? "continue"
                     : (row.type == "top10" || row.cardStyle == "numbered") ? "top10"
                     : row.cardStyle == "landscape" ? "wide" : "poster"
-                rails.append(Catalog.Rail(id: row.id, title: row.title ?? "", style: style, items: ids))
+                rails.append(Catalog.Rail(id: row.id, title: row.title ?? "", style: style, items: ids, subtitle: row.subtitle))
             }
             if rails.isEmpty && hero.isEmpty {
                 let page = try await CatalogueAPI.get("/browse", ["limit": "24"], as: CatalogueAPI.CardPage.self)
@@ -386,7 +410,14 @@ final class CatalogStore: ObservableObject {
         x.language = d.originalLanguage?.name ?? ""
         x.hasTrailer = d.hasTrailer ?? false
         if let b = d.bannerUrl { x.bannerArt = b; x.landscapeArt = b }
-        if let v = d.viewer { x.inList = v.inWatchlist; x.resume = v.resume }
+        x.score = d.rating
+        x.categories = d.categories
+        var seen = Set<String>()
+        x.people = ((d.cast ?? []) + (d.crew ?? [])).compactMap { c in
+            guard let id = c.personId, seen.insert(id).inserted else { return nil }
+            return CatalogueAPI.PersonRef(id: id, name: c.name)
+        }
+        if let v = d.viewer { x.inList = v.inWatchlist; x.resume = v.resume; x.myReview = v.myReview }
         if let soon = d.isComingSoon { x.comingSoon = soon }
         let seasons = d.seasons ?? []
         if x.isSeries {
@@ -445,7 +476,9 @@ final class CatalogStore: ObservableObject {
         guard let url = URL(string: p.stream.hlsUrl) else { return nil }
         return PlayItem(
             url: url, label: [t.title, episode?.label ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), title: t,
-            episode: episode, startAt: p.resume?.positionSeconds ?? 0, sessionId: p.sessionId ?? p.session?.id)
+            episode: episode, startAt: p.resume?.positionSeconds ?? 0, sessionId: p.sessionId ?? p.session?.id,
+            beat: max(5, p.heartbeatIntervalSeconds ?? 60), markers: p.markers,
+            next: p.nextEpisode.map { PlayEpisode(id: $0.id, label: "S\($0.seasonNumber) E\($0.episodeNumber)") })
     }
 
     // MARK: While a main video plays
@@ -458,10 +491,13 @@ final class CatalogStore: ObservableObject {
         _ = try? await CatalogueAPI.send("PUT", "/me/progress", body: body, as: CatalogueAPI.Empty.self)
     }
 
-    /// Every 60 s while the player is open.
-    func heartbeat(_ item: PlayItem) async {
-        guard let id = item.sessionId else { return }
-        _ = try? await CatalogueAPI.send("POST", "/playback/sessions/\(id)/heartbeat", as: CatalogueAPI.Empty.self)
+    /// Every `item.beat` seconds while the player is open. False on `410 SESSION_ENDED`: play again.
+    func heartbeat(_ item: PlayItem) async -> Bool {
+        guard let id = item.sessionId else { return true }
+        do {
+            _ = try await CatalogueAPI.send("POST", "/playback/sessions/\(id)/heartbeat", as: CatalogueAPI.Empty.self)
+        } catch let e as APIError where e.status == 410 { return false } catch {}
+        return true
     }
 
     func endSession(_ item: PlayItem) async {

@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import '../../core/api/api_client.dart';
 import '../../core/auth/models.dart';
 import '../../core/auth/session.dart';
+import '../../core/downloads/downloads.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 import '../account/account_screen.dart';
 import '../auth/auth_widgets.dart';
 import '../auth/otp_screen.dart';
+import '../downloads_screen.dart';
 import 'edit_profile_screen.dart';
 import 'pin_sheet.dart';
 import 'profile_avatar.dart';
@@ -179,6 +181,17 @@ class _WhosWatchingScreenState extends State<WhosWatchingScreen> {
                 SizedBox(
                   width: 160,
                   child: AuthButton(label: 'Retry', onTap: _reload),
+                ),
+                // Downloads play without a connection.
+                ListenableBuilder(
+                  listenable: downloads,
+                  builder: (context, _) => downloads.readyCount == 0
+                      ? const SizedBox.shrink()
+                      : LinkText(
+                          'Watch my downloads',
+                          color: AppColors.gold,
+                          onTap: () => Navigator.of(context).push(SmoothRoute<void>(const DownloadsScreen())),
+                        ),
                 ),
                 LinkText('Sign Out', color: AppColors.textMuted, onTap: session.logout),
               ],

@@ -12,6 +12,7 @@ Remote: arrows · OK · Back · ▶‖ on a card plays the title straight away.
 | `source/qr.brs` | QR encoder for the sign-in and paywall pages |
 | `source/catalog.json` | Shared catalogue (copied by `tool/sync_tv_assets.sh`, git-ignored) |
 | `components/MainScene.*` | All pages, focus handling, keys |
+| `components/Sheets.brs` | Pages over everything: maintenance / update, screen limit, rating, reports, browse, people, similar titles, notifications, help |
 | `components/RailItem.*` | Card used by rails and the search grid |
 | `components/CatalogueTask.*` | One API call, or a read/write of the saved sign-in, in a Task node |
 
@@ -35,5 +36,5 @@ open `http://<roku-ip>` and upload the zip. The Roku and your computer must be o
   encoder and price / plan texts were run in the `brs` interpreter.
 - QR codes stay hidden until the backend has a public activate URL (written steps show instead).
 - No payment on Roku: a `402` opens "Scan to subscribe", and the title plays once the phone or website has paid.
-- Browse grid, actor page. No DRM at launch.
+- No DRM at launch.
 - Store listing assets (poster art, screenshots) and Roku Pay rules for subscriptions.

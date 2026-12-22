@@ -4,6 +4,7 @@ import '../../data/mock_data.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/clip_gestures.dart';
 import '../../widgets/common.dart';
+import '../links.dart';
 import '../../widgets/poster_art.dart';
 import '../../widgets/rails.dart';
 import '../bites/bites_home_screen.dart';
@@ -439,7 +440,7 @@ class _ClipPageState extends State<_ClipPage> with SingleTickerProviderStateMixi
                     color: _listed ? AppColors.gold : Colors.white,
                   ),
                   const SizedBox(height: 22),
-                  _iconBtn(Icons.share_outlined, () {}),
+                  _iconBtn(Icons.share_outlined, () => shareTitle(context, m)),
                   const SizedBox(height: 18),
                   Pressable(
                     onTap: widget.onWatch,

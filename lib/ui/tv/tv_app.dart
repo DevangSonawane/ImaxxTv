@@ -9,6 +9,7 @@ import 'screens/tv_my_list_page.dart';
 import 'screens/tv_profiles_page.dart';
 import 'screens/tv_search_page.dart';
 import 'screens/tv_sign_in_page.dart';
+import 'tv_status_gate.dart';
 import 'tv_theme.dart';
 
 /// Big-screen app for Android TV / Google TV / Fire TV (and any Flutter TV
@@ -72,7 +73,7 @@ class _TvAppState extends State<TvApp> {
         const SingleActivator(LogicalKeyboardKey.arrowRight): const DirectionalFocusIntent(TraversalDirection.right),
         const SingleActivator(LogicalKeyboardKey.select): const ActivateIntent(),
       },
-      builder: (context, child) => TvCanvas(child: child!),
+      builder: (context, child) => TvCanvas(child: TvStatusGate(child: child!)),
       navigatorKey: _nav,
       home: _home,
     );

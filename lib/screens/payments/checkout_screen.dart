@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/account/rewards.dart';
 import '../../core/api/api_client.dart';
 import '../../core/payments/billing.dart';
 import '../../theme/app_theme.dart';
@@ -53,7 +54,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   CouponPreview? _coupon;
   String? _couponError, _error;
   Checkout? _checkout;
-  bool _busy = false, _checkingCoupon = false;
+  bool _busy = false, _checkingCoupon = false, _useCoins = false;
+
+  /// Null until known; the switch only shows when there is something to use.
+  CoinWallet? _wallet;
 
   Plan? get _plan => switch (widget.item) {
     PlanPurchase(:final plan) => plan,
@@ -63,13 +67,28 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   @override
   void initState() {
     super.initState();
-    if (_plan == null) _prepare(); // nothing to choose for a title
+    _loadCoins();
+    if (_plan == null) _prepare(); // the price of a title needs no choices first
   }
 
   @override
   void dispose() {
     _code.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadCoins() async {
+    try {
+      final w = await rewards.coins();
+      if (mounted) setState(() => _wallet = w);
+    } on ApiException catch (_) {
+      // Paying works without them.
+    }
+  }
+
+  void _setCoins(bool on) {
+    setState(() => _useCoins = on);
+    if (_checkout != null) _prepare(); // a new price
   }
 
   Future<void> _applyCoupon() async {
@@ -110,9 +129,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     });
     try {
       final c = await switch (widget.item) {
-        PlanPurchase(:final plan) => billing.api.buyPlan(plan.id, couponCode: _coupon?.code, autoRenew: _autoRenew),
-        TitlePurchase(:final titleId, rent: true) => billing.api.rent(titleId),
-        TitlePurchase(:final titleId) => billing.api.buy(titleId),
+        PlanPurchase(:final plan) => billing.api.buyPlan(
+          plan.id,
+          couponCode: _coupon?.code,
+          autoRenew: _autoRenew,
+          useCoins: _useCoins,
+        ),
+        TitlePurchase(:final titleId, rent: true) => billing.api.rent(titleId, useCoins: _useCoins),
+        TitlePurchase(:final titleId) => billing.api.buy(titleId, useCoins: _useCoins),
       };
       if (c.isGranted) return await _finish(c);
       if (mounted) setState(() => _checkout = c);
@@ -198,11 +222,24 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               ),
             ),
             if (c != null) ..._confirm(c) else if (plan != null) ..._choices(plan),
+            if ((_wallet?.balance ?? 0) > 0 && (c == null || plan == null)) _coinSwitch(_wallet!),
           ],
         ),
       ),
     );
   }
+
+  Widget _coinSwitch(CoinWallet w) => PaymentCard(
+    highlighted: _useCoins,
+    child: SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text('Use my coins', style: AppText.bodyStrong),
+      subtitle: Text('${w.balance} coins, worth ${rupees(w.rupeeValue)}', style: AppText.caption),
+      value: _useCoins,
+      activeThumbColor: AppColors.gold,
+      onChanged: _busy ? null : _setCoins,
+    ),
+  );
 
   List<Widget> _choices(Plan plan) => [
     AutoRenewSwitch(
@@ -254,6 +291,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             if (b != null) ...[
               AmountRow('Price', rupees(b.listPrice)),
               if (b.discount > 0) AmountRow('Discount', '-${rupees(b.discount)}'),
+              if (c.coinDiscount > 0) AmountRow('${c.coinsUsed} coins', '-${rupees(c.coinDiscount)}'),
               if (b.tax > 0) AmountRow('${b.pricesIncludeGst ? 'Includes GST' : 'GST'} (${b.gstRate}%)', rupees(b.tax)),
               const Divider(color: AppColors.stroke),
             ],
@@ -272,7 +310,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         Align(
           alignment: Alignment.centerLeft,
           child: LinkText(
-            'Change auto-renewal or coupon',
+            'Change auto-renewal, coupon or coins',
             onTap: _busy ? null : () => setState(() => _checkout = null),
             color: AppColors.gold,
           ),

@@ -36,7 +36,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _error = null;
     });
     try {
-      await session.forgotPassword(email);
+      final resendAfter = await session.forgotPassword(email);
       if (!mounted) return;
       final nav = Navigator.of(context);
       nav.push(
@@ -44,14 +44,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           OtpScreen(
             title: 'Enter the code',
             destination: email,
+            resendAfter: resendAfter,
             onSubmit: (otp) async {
               final token = await session.verifyResetOtp(email, otp);
               nav.push(SmoothRoute(NewPasswordScreen(resetToken: token, email: email)));
             },
-            onResend: () async {
-              await session.forgotPassword(email);
-              return 60;
-            },
+            onResend: () => session.forgotPassword(email),
           ),
         ),
       );

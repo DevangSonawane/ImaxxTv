@@ -9,7 +9,11 @@ import '../../../widgets/art_image.dart';
 import '../tv_theme.dart';
 import '../widgets/tv_focusable.dart';
 import '../widgets/tv_rails.dart';
+import '../widgets/tv_page.dart';
+import 'tv_browse_screen.dart';
 import 'tv_player_screen.dart';
+import 'tv_sign_in_page.dart';
+import 'tv_title_actions.dart';
 
 /// Big-screen title page (`GET /titles/{slug}`): art, info, Play / Trailer /
 /// My List, seasons + episodes for series, and "More like this".
@@ -33,6 +37,11 @@ class _TvDetailsScreenState extends State<TvDetailsScreen> {
   int _season = 1;
   List<Episode> _episodes = const [];
 
+  /// After rating here; until then the title page's own.
+  ({MyReview? mine, RatingSummary summary})? _rated;
+  MyReview? get _mine => _rated != null ? _rated!.mine : _view.detail?.myReview;
+  RatingSummary get _rating => _rated?.summary ?? _view.detail?.rating ?? const RatingSummary();
+
   @override
   void initState() {
     super.initState();
@@ -52,6 +61,7 @@ class _TvDetailsScreenState extends State<TvDetailsScreen> {
       if (!mounted) return;
       setState(() {
         _view = v;
+        _rated = null;
         _season = v.resume?.seasonNumber ?? (v.seasons.isEmpty ? 1 : v.seasons.first.seasonNumber);
       });
       if (v.media.isShow && v.media.fromApi) _loadEpisodes();
@@ -81,6 +91,25 @@ class _TvDetailsScreenState extends State<TvDetailsScreen> {
     _loadEpisodes();
   }
 
+  /// Rating and reporting need a profile; signed out → the sign-in screen.
+  bool _signedIn() {
+    if (catalogue.hasProfile) return true;
+    Navigator.of(context).push(TvSignInScreen.route());
+    return false;
+  }
+
+  Future<void> _rate() async {
+    if (!_signedIn()) return;
+    final r = await Navigator.of(context)
+        .push(tvRoute<({MyReview? mine, RatingSummary summary})>(TvRatingScreen(media: _view.media, mine: _mine)));
+    if (r != null && mounted) setState(() => _rated = r);
+  }
+
+  void _report() {
+    if (!_signedIn()) return;
+    Navigator.of(context).push(tvRoute<void>(TvReportScreen(titleId: _view.media.id, name: _view.media.title)));
+  }
+
   Future<void> _toggleList() async {
     final m = _view.media;
     final messenger = ScaffoldMessenger.of(context);
@@ -93,6 +122,29 @@ class _TvDetailsScreenState extends State<TvDetailsScreen> {
       messenger.showSnackBar(SnackBar(content: Text(e.message, style: TvText.bodyStrong)));
     }
   }
+
+  Widget _links(String title, List<(String, Route<void>)> links) => links.isEmpty
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.fromLTRB(TvSize.safeX, 60, TvSize.safeX, 0),
+          child: FocusTraversalGroup(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TvText.rail),
+                const SizedBox(height: 20),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 16,
+                  children: [
+                    for (final (name, route) in links)
+                      TvButton(label: name, onSelect: () => Navigator.of(context).push(route)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
 
   @override
   Widget build(BuildContext context) {
@@ -163,7 +215,10 @@ class _TvDetailsScreenState extends State<TvDetailsScreen> {
                           style: TvText.bodyStrong.copyWith(color: AppColors.textMuted),
                         ),
                         const SizedBox(height: 8),
-                        Text(m.genres.join(' · '), style: TvText.caption),
+                        Text(
+                          [if (!_rating.isEmpty) '★ ${_rating.label} (${_rating.count})', ...m.genres].join(' · '),
+                          style: TvText.caption,
+                        ),
                         if (_view.isComingSoon) ...[
                           const SizedBox(height: 12),
                           Text(_view.playLabel, style: TvText.bodyStrong.copyWith(color: AppColors.gold)),
@@ -186,25 +241,23 @@ class _TvDetailsScreenState extends State<TvDetailsScreen> {
                         ),
                         const SizedBox(height: 36),
                         FocusTraversalGroup(
-                          child: Row(
+                          child: Wrap(
+                            spacing: 20,
+                            runSpacing: 16,
                             children: [
-                              if (canPlay) ...[
+                              if (canPlay)
                                 TvButton(
                                   label: m.fromApi ? _view.playLabel : (m.progress > 0 ? 'Resume' : 'Play Trailer'),
                                   icon: Icons.play_arrow_rounded,
                                   autofocus: true,
                                   onSelect: () => tvPlay(context, m),
                                 ),
-                                const SizedBox(width: 20),
-                              ],
-                              if (m.fromApi && hasTrailer) ...[
+                              if (m.fromApi && hasTrailer)
                                 TvButton(
                                   label: 'Trailer',
                                   icon: Icons.movie_outlined,
                                   onSelect: () => tvPlayTrailer(context, m),
                                 ),
-                                const SizedBox(width: 20),
-                              ],
                               ListenableBuilder(
                                 listenable: catalogue,
                                 builder: (context, _) => TvButton(
@@ -214,6 +267,14 @@ class _TvDetailsScreenState extends State<TvDetailsScreen> {
                                   onSelect: _toggleList,
                                 ),
                               ),
+                              if (m.fromApi) ...[
+                                TvButton(
+                                  label: _mine == null ? 'Rate' : 'Rated ${_mine!.rating}/5',
+                                  icon: _mine == null ? Icons.star_outline_rounded : Icons.star_rounded,
+                                  onSelect: _rate,
+                                ),
+                                TvButton(label: 'Report', icon: Icons.flag_outlined, onSelect: _report),
+                              ],
                             ],
                           ),
                         ),
@@ -242,6 +303,17 @@ class _TvDetailsScreenState extends State<TvDetailsScreen> {
                     ),
                   ),
                 _EpisodeRail(media: m, episodes: _episodes, title: 'Episodes'),
+              ],
+              if (d != null) ...[
+                _links('Cast & crew', [
+                  for (final p in {
+                    for (final c in [...d.cast, ...d.crew]) c.personId: c,
+                  }.values.take(12))
+                    (p.name, tvRoute<void>(TvPersonScreen(id: p.personId, name: p.name))),
+                ]),
+                _links('Categories', [
+                  for (final c in d.categories) (c.name, TvBrowseScreen.route(c.name, BrowseFilter(category: c.slug))),
+                ]),
               ],
               const SizedBox(height: 60),
               TvRail(

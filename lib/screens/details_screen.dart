@@ -2,13 +2,18 @@ import 'package:flutter/material.dart';
 
 import '../core/api/api_client.dart';
 import '../core/catalogue/catalogue_repository.dart';
+import '../core/downloads/downloads.dart';
 import '../data/mock_data.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/poster_art.dart';
 import '../widgets/rails.dart';
 import 'browse_screen.dart';
+import 'downloads_screen.dart';
+import 'help/report_sheet.dart';
+import 'links.dart';
 import 'person_screen.dart';
+import 'reviews/reviews.dart';
 import 'trailer_player_screen.dart';
 
 class DetailsScreen extends StatefulWidget {
@@ -27,6 +32,12 @@ class _DetailsScreenState extends State<DetailsScreen> {
   int _season = 1;
   List<Episode>? _episodes;
   bool _episodesFailed = false;
+
+  /// After rating here; until then the title page's own.
+  RatingChange? _rated;
+
+  MyReview? get _mine => _rated != null ? _rated!.mine : _view.detail?.myReview;
+  RatingSummary get _rating => _rated?.summary ?? _view.detail?.rating ?? const RatingSummary();
 
   @override
   void initState() {
@@ -48,6 +59,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
       if (!mounted) return;
       setState(() {
         _view = v;
+        _rated = null;
         _error = null;
         final r = v.resume?.seasonNumber;
         _season = r ?? (v.seasons.isEmpty ? 1 : v.seasons.first.seasonNumber);
@@ -76,6 +88,55 @@ class _DetailsScreenState extends State<DetailsScreen> {
       if (mounted) setState(() => _episodesFailed = true);
     }
   }
+
+  Future<void> _rate() async {
+    final r = await showRatingSheet(context, _view.media, _mine);
+    if (r != null && mounted) setState(() => _rated = r);
+  }
+
+  void _share() => shareTitle(context, _view.media);
+
+  void _report() => showReportSheet(context, titleId: _view.media.id, name: _view.media.title);
+
+  void _openReviews() => Navigator.of(context).push(SmoothRoute<void>(ReviewsScreen(media: _view.media)));
+
+  /// The Download button of a movie or episode: start, else what its state allows.
+  void _download([Episode? e]) {
+    final i = downloads.find(_view.media.titleId, episodeId: e?.id);
+    switch (i?.state) {
+      case null:
+        startDownload(context, _view.media, episode: e);
+      case DownloadState.ready:
+        playDownload(context, i!);
+      case DownloadState.paused || DownloadState.failed:
+        downloads.resume(i!);
+      default:
+        Navigator.of(context).push(SmoothRoute<void>(const DownloadsScreen()));
+    }
+  }
+
+  bool _addingSeason = false;
+
+  /// Queues every episode of the season; stops at the first one that is refused.
+  Future<void> _downloadSeason() async {
+    final eps = _episodes;
+    if (eps == null || eps.isEmpty || _addingSeason) return;
+    setState(() => _addingSeason = true);
+    var added = 0;
+    for (final e in eps) {
+      if (!mounted || !await startDownload(context, _view.media, episode: e, quiet: true)) break;
+      added++;
+    }
+    if (!mounted) return;
+    setState(() => _addingSeason = false);
+    if (added == eps.length) {
+      _notice('Downloading $added ${added == 1 ? 'episode' : 'episodes'}. See My Space → Downloads.');
+    }
+  }
+
+  void _notice(String text) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
 
   void _pickSeason() async {
     final picked = await showModalBottomSheet<int>(
@@ -181,13 +242,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                 Positioned(
                   top: top + 8,
                   right: 12,
-                  child: Row(
-                    children: [
-                      _roundIcon(Icons.cast_rounded, () {}),
-                      const SizedBox(width: 10),
-                      _roundIcon(Icons.close_rounded, () => Navigator.pop(context)),
-                    ],
-                  ),
+                  child: Row(children: [_roundIcon(Icons.close_rounded, () => Navigator.pop(context))]),
                 ),
               ],
             ),
@@ -226,6 +281,26 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     ],
                   ),
                 ],
+                if (d != null) ...[
+                  const SizedBox(height: 10),
+                  Pressable(
+                    onTap: _openReviews,
+                    child: Row(
+                      children: [
+                        const Icon(Icons.star_rounded, size: 18, color: AppColors.gold),
+                        const SizedBox(width: 4),
+                        if (_rating.isEmpty)
+                          Text('No ratings yet', style: AppText.caption)
+                        else ...[
+                          Text(_rating.label, style: AppText.bodyStrong),
+                          const SizedBox(width: 6),
+                          Text('${_rating.count} ${_rating.count == 1 ? 'rating' : 'ratings'}', style: AppText.caption),
+                        ],
+                        const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.textDim),
+                      ],
+                    ),
+                  ),
+                ],
                 if (_error != null) ...[
                   const SizedBox(height: 12),
                   Text(_error!, style: AppText.bodyStrong.copyWith(color: AppColors.live)),
@@ -262,9 +337,31 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     primary: false,
                     height: 46,
                     onTap: () => openTrailer(context, m),
-                  )
-                else if (d == null || d.downloadsAllowed)
-                  CtaButton(label: 'Download', icon: Icons.download_rounded, primary: false, height: 46),
+                  ),
+                // A series is downloaded by episode or season.
+                if (!m.isShow && (d?.downloadsAllowed ?? false) && !_view.isComingSoon) ...[
+                  if (hasTrailer) const SizedBox(height: 10),
+                  ListenableBuilder(
+                    listenable: downloads,
+                    builder: (context, _) {
+                      final i = downloads.find(m.titleId);
+                      return CtaButton(
+                        label: switch (i?.state) {
+                          null => 'Download',
+                          DownloadState.ready => 'Play download',
+                          DownloadState.paused => 'Resume download',
+                          DownloadState.failed => 'Try download again',
+                          DownloadState.queued => 'Waiting to download',
+                          DownloadState.downloading => 'Downloading ${(i!.fraction * 100).round()}%',
+                        },
+                        icon: i?.isReady ?? false ? Icons.download_done_rounded : Icons.download_rounded,
+                        primary: false,
+                        height: 46,
+                        onTap: _download,
+                      );
+                    },
+                  ),
+                ],
                 const SizedBox(height: 16),
                 Text(m.description, style: AppText.body.copyWith(color: AppColors.text)),
                 if (d != null && d.contentWarnings.isNotEmpty) ...[
@@ -297,10 +394,19 @@ class _DetailsScreenState extends State<DetailsScreen> {
                         () => toggleMyList(context, m),
                       ),
                     ),
-                    _action(Icons.thumb_up_alt_outlined, 'Rate', () {}),
-                    _action(Icons.send_outlined, 'Share', () {}),
-                    if (m.isShow && (d == null || d.downloadsAllowed))
-                      _action(Icons.download_for_offline_outlined, 'Download Season', () {}),
+                    _action(
+                      _mine == null ? Icons.star_outline_rounded : Icons.star_rounded,
+                      _mine == null ? 'Rate' : 'Rated ${_mine!.rating}/5',
+                      _rate,
+                    ),
+                    _action(Icons.send_outlined, 'Share', _share),
+                    if (m.isShow && (d?.downloadsAllowed ?? false))
+                      _action(
+                        Icons.download_for_offline_outlined,
+                        _addingSeason ? 'Adding…' : 'Download Season',
+                        _downloadSeason,
+                      ),
+                    if (m.fromApi) _action(Icons.flag_outlined, 'Report', _report),
                   ],
                 ),
                 const SizedBox(height: 18),
@@ -538,8 +644,18 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     ],
                   ),
                 ),
-                if (_view.detail?.downloadsAllowed ?? true)
-                  const Icon(Icons.download_rounded, color: AppColors.textMuted),
+                if (_view.detail?.downloadsAllowed ?? false)
+                  ListenableBuilder(
+                    listenable: downloads,
+                    builder: (context, _) => IconButton(
+                      tooltip: 'Download',
+                      onPressed: () => _download(e),
+                      icon: DownloadIcon(
+                        downloads.find(m.titleId, episodeId: e.id),
+                        readyIcon: Icons.download_done_rounded,
+                      ),
+                    ),
+                  ),
               ],
             ),
             if (e.synopsis != null && e.synopsis!.isNotEmpty) ...[

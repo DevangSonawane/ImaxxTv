@@ -174,8 +174,9 @@ class PillChip extends StatelessWidget {
 }
 
 class SectionTitle extends StatelessWidget {
-  const SectionTitle(this.title, {super.key, this.onMore});
+  const SectionTitle(this.title, {super.key, this.subtitle, this.onMore});
   final String title;
+  final String? subtitle;
   final VoidCallback? onMore;
 
   @override
@@ -184,7 +185,15 @@ class SectionTitle extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(Gap.page, Gap.xl, Gap.page, Gap.s + 2),
       child: Row(
         children: [
-          Expanded(child: Text(title, style: AppText.railTitle)),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: AppText.railTitle),
+                if (subtitle != null && subtitle!.isNotEmpty) Text(subtitle!, style: AppText.caption),
+              ],
+            ),
+          ),
           if (onMore != null)
             GestureDetector(
               onTap: onMore,

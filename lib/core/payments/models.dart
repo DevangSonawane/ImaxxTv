@@ -260,6 +260,8 @@ class Checkout {
     this.trialDays = 0,
     this.nextChargeAt,
     this.renewalAmount,
+    this.coinsUsed = 0,
+    this.coinDiscount = 0,
     this.options = const {},
     this.change,
   });
@@ -272,6 +274,10 @@ class Checkout {
   final int trialDays;
   final DateTime? nextChargeAt;
   final num? renewalAmount;
+
+  /// Coins spent on this payment and what they took off, in rupees.
+  final int coinsUsed;
+  final num coinDiscount;
 
   /// Razorpay's options: passed to Razorpay unchanged.
   final Map<String, dynamic> options;
@@ -304,6 +310,8 @@ class Checkout {
       trialDays: _int(j['trialDays']) ?? 0,
       nextChargeAt: _date(j['nextChargeAt']),
       renewalAmount: j['renewalAmount'] as num?,
+      coinsUsed: _int(j['coinsUsed']) ?? 0,
+      coinDiscount: (j['coinDiscount'] as num?) ?? 0,
       options: _map(j['checkout']) ?? const {},
       change: c == null ? null : PlanChange.fromJson(c),
     );
@@ -347,34 +355,37 @@ class PlanChange {
   );
 }
 
-/// `POST /coupons/validate`. The coupon can be used if the call succeeds; the exact
-/// price always comes from the checkout, so only what is useful to show is read.
+/// `POST /coupons/validate`. The coupon can be used if the call succeeds; the price to
+/// pay always comes from the checkout (coins and taxes change it).
 class CouponPreview {
-  const CouponPreview({required this.code, this.type, this.discount, this.trialDays});
+  const CouponPreview({required this.code, this.type, this.discount, this.finalPrice, this.trialDays, this.message});
   final String code;
 
   /// `percent`, `amount` or `free_trial`.
   final String? type;
-  final num? discount;
+  final num? discount, finalPrice;
   final int? trialDays;
 
+  /// Ready to show, when the server sends it.
+  final String? message;
+
   String get line {
+    if (message != null && message!.isNotEmpty) return message!;
     if (trialDays != null && trialDays! > 0) return '$code applied: $trialDays days free';
     if (discount != null && discount! > 0) return '$code applied: ${rupees(discount!)} off the first period';
     return '$code applied';
   }
 
   factory CouponPreview.fromJson(String code, Map<String, dynamic> j) {
-    final c = _map(j['coupon']) ?? const {}, b = _map(j['breakdown']) ?? const {};
     return CouponPreview(
-      code: (j['code'] ?? c['code'] ?? code) as String,
-      type: (j['type'] ?? c['type']) as String?,
-      discount: _num(j['discount'] ?? b['discount']),
-      trialDays: _num(j['trialDays'] ?? c['trialDays'])?.toInt(),
+      code: (j['code'] as String?) ?? code,
+      type: j['type'] as String?,
+      discount: j['discount'] as num?,
+      finalPrice: j['finalPrice'] as num?,
+      trialDays: _int(j['trialDays']),
+      message: j['message'] as String?,
     );
   }
-
-  static num? _num(Object? v) => v is num ? v : null;
 }
 
 // ---------------------------------------------------------------- account screens
@@ -424,6 +435,7 @@ class BillingEntry {
     this.hasInvoice = false,
     this.failureReason,
     this.paidAt,
+    this.createdAt,
   });
 
   final String id, item, status;
@@ -432,7 +444,7 @@ class BillingEntry {
 
   /// ₹0 rows (trials, changes covered by credit) have no invoice.
   final bool hasInvoice;
-  final DateTime? paidAt;
+  final DateTime? paidAt, createdAt;
 
   String? get purposeLabel => switch (purpose) {
     'new' || null => null,
@@ -443,7 +455,15 @@ class BillingEntry {
     final p => p,
   };
 
+  String? get kindLabel => switch (kind) {
+    'subscription' => 'Plan',
+    'rental' => 'Rental',
+    'purchase' => 'Purchase',
+    _ => null,
+  };
+
   String get statusLabel => switch (status) {
+    'created' => 'Not finished',
     'paid' => 'Paid',
     'failed' => 'Failed',
     'refunded' => 'Refunded',
@@ -469,6 +489,7 @@ class BillingEntry {
       hasInvoice: j['hasInvoice'] == true,
       failureReason: j['failureReason'] as String?,
       paidAt: _date(j['paidAt']),
+      createdAt: _date(j['createdAt']),
     );
   }
 }

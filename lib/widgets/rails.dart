@@ -77,8 +77,16 @@ class PosterCard extends StatelessWidget {
 }
 
 class PosterRail extends StatelessWidget {
-  const PosterRail({super.key, required this.title, required this.items, this.large = false, this.onSeeAll});
+  const PosterRail({
+    super.key,
+    required this.title,
+    required this.items,
+    this.large = false,
+    this.onSeeAll,
+    this.subtitle,
+  });
   final String title;
+  final String? subtitle;
   final List<Media> items;
   final bool large;
 
@@ -92,7 +100,7 @@ class PosterRail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionTitle(title, onMore: onSeeAll),
+        SectionTitle(title, subtitle: subtitle, onMore: onSeeAll),
         _Rail(
           height: h,
           count: items.length,
@@ -104,7 +112,14 @@ class PosterRail extends StatelessWidget {
 }
 
 class ContinueWatchingRail extends StatefulWidget {
-  const ContinueWatchingRail({super.key, required this.items, this.title = 'Continue Watching for You', this.onRemove});
+  const ContinueWatchingRail({
+    super.key,
+    required this.items,
+    this.title = 'Continue Watching for You',
+    this.onRemove,
+    this.subtitle,
+  });
+  final String? subtitle;
   final List<Media> items;
   final String title;
 
@@ -203,7 +218,7 @@ class _ContinueWatchingRailState extends State<ContinueWatchingRail> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionTitle(widget.title),
+        SectionTitle(widget.title, subtitle: widget.subtitle),
         _Rail(
           height: 190,
           count: items.length,
@@ -280,8 +295,15 @@ class _ContinueWatchingRailState extends State<ContinueWatchingRail> {
 }
 
 class Top10Rail extends StatelessWidget {
-  const Top10Rail({super.key, required this.title, required this.items, this.gradient = AppColors.goldGradient});
+  const Top10Rail({
+    super.key,
+    required this.title,
+    required this.items,
+    this.gradient = AppColors.goldGradient,
+    this.subtitle,
+  });
   final String title;
+  final String? subtitle;
   final List<Media> items;
   final Gradient gradient;
 
@@ -290,7 +312,7 @@ class Top10Rail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionTitle(title),
+        SectionTitle(title, subtitle: subtitle),
         _Rail(
           height: 160,
           gap: 0,
@@ -326,8 +348,9 @@ class Top10Rail extends StatelessWidget {
 }
 
 class WideRail extends StatelessWidget {
-  const WideRail({super.key, required this.title, required this.items, this.live = false});
+  const WideRail({super.key, required this.title, required this.items, this.live = false, this.subtitle});
   final String title;
+  final String? subtitle;
   final List<Media> items;
   final bool live;
 
@@ -336,7 +359,7 @@ class WideRail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionTitle(title),
+        SectionTitle(title, subtitle: subtitle),
         _Rail(
           height: 150,
           count: items.length,

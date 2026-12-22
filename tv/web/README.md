@@ -44,4 +44,7 @@ once the phone or website has paid. The Account tab shows the plan.
 ## Not done yet
 - Run on real Samsung, LG and VIDAA TVs (tested in a desktop browser only).
 - QR codes stay hidden until the backend has a public activate URL (written steps show instead).
-- Browse grid, actor page, search filters. No DRM at launch.
+- Search filters. No DRM at launch.
+
+## Test
+`test/remote.js` walks through the app with a remote and a made-up API in a desktop browser; how to start it is at the top of the file.

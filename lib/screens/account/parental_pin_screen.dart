@@ -149,7 +149,7 @@ class _ResetPinScreenState extends State<ResetPinScreen> {
       _error = null;
     });
     try {
-      await session.forgotPin();
+      final resendAfter = await session.forgotPin();
       if (!mounted) return;
       final nav = Navigator.of(context);
       await nav.pushReplacement(
@@ -157,6 +157,7 @@ class _ResetPinScreenState extends State<ResetPinScreen> {
           OtpScreen(
             title: 'Reset your PIN',
             destination: session.user?.email ?? 'your email',
+            resendAfter: resendAfter,
             buttonLabel: 'Next',
             onSubmit: (otp) async {
               final pin = await createPinFlow(nav.context);
@@ -164,10 +165,7 @@ class _ResetPinScreenState extends State<ResetPinScreen> {
               await session.setPin(pin, otp: otp);
               nav.pop();
             },
-            onResend: () async {
-              await session.forgotPin();
-              return 60;
-            },
+            onResend: session.forgotPin,
           ),
         ),
       );

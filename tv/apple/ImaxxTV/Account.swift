@@ -5,7 +5,17 @@ import SwiftUI
 struct AccountView: View {
     @ObservedObject private var session = TVSession.shared
 
+    @ObservedObject private var inbox = Inbox.shared
+    @AppStorage(PlaySettings.autoplayKey) private var autoplay = true
+    @State private var path: [Page] = []
+
     var body: some View {
+        NavigationStack(path: $path) {
+            account.navigationDestination(for: Page.self) { PageView(page: $0) { path.append($0) } }
+        }
+    }
+
+    @ViewBuilder private var account: some View {
         if session.isSignedIn {
             VStack(alignment: .leading, spacing: 24) {
                 Text("Account").font(.system(size: 40, weight: .heavy))
@@ -17,19 +27,27 @@ struct AccountView: View {
                 if let plan = session.plan { PlanCard(plan: plan) }
                 HStack(spacing: 24) {
                     GoldButton(label: "Switch profile", systemImage: "person.2.fill") { session.switchProfile() }
+                    if session.profile != nil {
+                        GoldButton(label: inbox.unread > 0 ? "Notifications (\(inbox.unread))" : "Notifications", systemImage: "bell") {
+                            path.append(.inbox)
+                        }
+                    }
+                    GoldButton(label: "Help", systemImage: "questionmark.circle") { path.append(.help) }
                     GoldButton(label: "Sign out", systemImage: "rectangle.portrait.and.arrow.right") {
                         Task { await session.signOut() }
                     }
                 }
                 .padding(.top, 20)
+                GoldButton(label: "Autoplay next episode: \(autoplay ? "On" : "Off")", systemImage: "forward.end") { autoplay.toggle() }
                 Spacer()
             }
             .foregroundStyle(Theme.text)
             .padding(Theme.safeX)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .task { _ = try? await session.loadPlan() }
+            .task { if session.profile != nil { try? await inbox.load() } }
         } else {
-            SignInView()
+            SignInView { path.append(.help) }
         }
     }
 }
@@ -37,6 +55,8 @@ struct AccountView: View {
 /// "Sign in with your phone": shows the device code and waits for the phone to approve it.
 /// The QR code shows once the backend's `verificationUrlComplete` is public.
 struct SignInView: View {
+    var onHelp: () -> Void = {}
+    @ObservedObject private var session = TVSession.shared
     @State private var code: TVSession.DeviceCode?
     @State private var error: String?
     @State private var attempt = 0
@@ -45,6 +65,9 @@ struct SignInView: View {
         HStack(spacing: 80) {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Sign in with your phone").font(.system(size: 56, weight: .heavy))
+                if let reason = session.expiredReason {
+                    Text(reason).font(.system(size: 24, weight: .semibold)).foregroundStyle(.red)
+                }
                 Text("1.  Open the IMAXX app on your phone\(code?.publicUrl.map { ", or go to \($0)" } ?? "")")
                     .font(.system(size: 30, weight: .bold))
                 Text("2.  Go to My Space → Sign in on TV").font(.system(size: 30, weight: .bold))
@@ -73,7 +96,10 @@ struct SignInView: View {
                 }
                 .frame(height: 130, alignment: .leading)
                 .padding(.top, 20)
-                GoldButton(label: error == nil ? "Get a new code" : "Try again", systemImage: "arrow.clockwise") { attempt += 1 }
+                HStack(spacing: 24) {
+                    GoldButton(label: error == nil ? "Get a new code" : "Try again", systemImage: "arrow.clockwise") { attempt += 1 }
+                    GoldButton(label: "Help", systemImage: "questionmark.circle", action: onHelp)
+                }
             }
             QRCode(url: code?.qrUrl, caption: "Scan to sign in")
         }
